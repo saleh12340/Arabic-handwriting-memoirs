@@ -51,6 +51,7 @@ import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
+import com.example.model.WordSizePreset
 import com.example.model.WritingDirection
 import com.example.ui.theme.LocalAppStrings
 import java.util.Locale
@@ -286,6 +287,33 @@ fun SettingsScreen(
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
+                    }
+                    Text(
+                        text = strings.settingsNewWordScaleDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        WordSizePreset.entries.forEach { preset ->
+                            val isClose = kotlin.math.abs(settings.liftedWordScale - preset.scale) < 0.05f
+                            val label = when (preset) {
+                                WordSizePreset.SMALL -> strings.wordSizeSmall
+                                WordSizePreset.MEDIUM -> strings.wordSizeMedium
+                                WordSizePreset.LARGE -> strings.wordSizeLarge
+                            }
+                            FilterChip(
+                                selected = isClose,
+                                onClick = { onLiftedWordScaleChange(preset.scale) },
+                                label = { Text(label) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("word_size_preset_${preset.name}")
+                            )
+                        }
                     }
                     Slider(
                         value = settings.liftedWordScale.coerceIn(0.55f, 1.4f),

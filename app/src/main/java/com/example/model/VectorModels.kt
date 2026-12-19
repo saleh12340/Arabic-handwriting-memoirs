@@ -98,8 +98,15 @@ data class LiftedToken(
     val width: Float = 0f,
     val height: Float = 0f,
     val baselineRatio: Float = 1f,
+    val scaleFactor: Float = 0.78f,
     val createdAt: Long = System.currentTimeMillis()
 )
+
+enum class WordSizePreset(val scale: Float, val labelAr: String, val labelEn: String) {
+    SMALL(0.68f, "صغير (مالي)", "Small (Ledger)"),
+    MEDIUM(0.84f, "متوسط", "Medium"),
+    LARGE(1.04f, "كبير", "Large")
+}
 
 data class Notebook(
     val id: String,
@@ -118,9 +125,10 @@ data class AppSettings(
     val autoLiftDelaySec: Float = 1.2f,
     val defaultDirection: WritingDirection = WritingDirection.RTL,
     val paperStyle: PaperStyle = PaperStyle.NARROW_RULED,
-    val wordSpacingDp: Float = 9f,
-    val liftedWordScale: Float = 0.78f,
-    val lineHeightScale: Float = 0.85f,
+    val wordSpacingDp: Float = 8f,
+    // Applies strictly to newly lifted words; existing tokens preserve their own scaleFactor
+    val liftedWordScale: Float = 0.68f,
+    val lineHeightScale: Float = 0.80f,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val appLanguage: AppLanguage = AppLanguage.ARABIC
 )

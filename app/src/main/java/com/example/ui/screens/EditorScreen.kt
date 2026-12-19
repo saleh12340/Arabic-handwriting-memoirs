@@ -39,14 +39,20 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoFixNormal
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.ChevronLeft
+import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Compress
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
@@ -107,6 +113,7 @@ import androidx.compose.ui.util.lerp
 import com.example.engine.ExportFormat
 import com.example.engine.NotebookExporter
 import com.example.engine.NotebookLayoutEngine
+import com.example.engine.NotebookLayoutResult
 import com.example.engine.PathSmoothing
 import com.example.engine.PrintJobStatus
 import com.example.engine.ThermalPrintEngine
@@ -121,6 +128,7 @@ import com.example.model.LiftedToken
 import com.example.model.PaperStyle
 import com.example.model.StrokeThickness
 import com.example.model.ThermalPrinterSettings
+import com.example.model.WordSizePreset
 import com.example.model.WritingDirection
 import com.example.ui.components.NotebookPaperCanvas
 import com.example.ui.components.WritingPadCanvas
@@ -163,7 +171,9 @@ fun EditorScreen(
     var showEditTitleDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showClearPageDialog by remember { mutableStateOf(false) }
+    var showResizePageDialog by remember { mutableStateOf(false) }
     var lineNoteTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var latestLayout by remember { mutableStateOf<NotebookLayoutResult?>(null) }
     var restoredScroll by remember { mutableStateOf(false) }
     var pendingOneTapPrintAfterPermission by remember { mutableStateOf(false) }
 
@@ -175,6 +185,27 @@ fun EditorScreen(
 
     var padOrigin by remember { mutableStateOf(Offset.Zero) }
     var padSize by remember { mutableStateOf(IntSize(800, 280)) }
+
+    // Keep new-word scale in sync without altering any already-written word tokens
+    LaunchedEffect(settings.liftedWordScale) {
+        viewModel.updateNewWordScale(settings.liftedWordScale)
+    }
+
+    fun scrollToPage(pageIdx: Int) {
+        val lineHeightPx = with(density) {
+            NotebookLayoutEngine.lineHeightDpForPaper(
+                settings.paperStyle,
+                settings.lineHeightScale
+            ).dp.toPx()
+        }
+        val topPaddingPx = with(density) { 10.dp.toPx() }
+        val targetY = (topPaddingPx + pageIdx.coerceAtLeast(0) * NotebookLayoutEngine.DEFAULT_LINES_PER_PAGE * lineHeightPx)
+            .toInt()
+            .coerceAtLeast(0)
+        coroutineScope.launch {
+            notebookScrollState.animateScrollTo(targetY)
+        }
+    }
 
     val flyingWords = remember { mutableStateListOf<FlyingWordState>() }
     val hiddenTokenIds = remember { mutableStateListOf<String>() }
@@ -504,6 +535,31 @@ fun EditorScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text(strings.editorNewPage) },
+                                leadingIcon = { Icon(Icons.Rounded.Add, null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    val newPage = viewModel.addNewPage(latestLayout?.totalLines ?: 1)
+                                    scrollToPage(newPage)
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.editorCompactSpaces) },
+                                leadingIcon = { Icon(Icons.Rounded.Compress, null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.compactEmptyLines()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.editorResizePage) },
+                                leadingIcon = { Icon(Icons.Rounded.FormatSize, null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showResizePageDialog = true
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(strings.exportPng) },
                                 leadingIcon = { Icon(Icons.Rounded.Image, null) },
                                 onClick = {
@@ -571,11 +627,11 @@ fun EditorScreen(
                     }
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Top 70% Ruled Financial Notebook
+                    // Top 72% Ruled Financial Notebook
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.70f)
+                            .weight(0.72f)
                             .onGloballyPositioned { coords ->
                                 notebookPaneOrigin = coords.positionInRoot()
                                 notebookViewportHeightPx = coords.size.height.toFloat()
@@ -593,11 +649,16 @@ fun EditorScreen(
                             selectedTokenId = state.selectedTokenId,
                             isSelectLinesMode = state.isSelectLinesMode,
                             selectedLineIndices = state.selectedLineIndices,
+                            activeTargetLineIndex = state.activeTargetLineIndex,
                             hiddenTokenIds = hiddenTokenIds.toSet(),
                             scrollState = notebookScrollState,
                             onCanvasWidthMeasured = { notebookCanvasWidthPx = it },
                             onSheetOriginMeasured = { notebookSheetOrigin = it },
+                            onLayoutComputed = { latestLayout = it },
                             onWordTapped = { tokenId -> viewModel.selectToken(tokenId) },
+                            onEmptyLineTapped = { lineIdx, layout ->
+                                viewModel.selectLineForWriting(lineIdx, layout)
+                            },
                             onLineToggleSelect = { lineIdx -> viewModel.toggleLineSelection(lineIdx) },
                             onOpenLineNote = { lineIdx -> lineNoteTargetIndex = lineIdx },
                             onEditSelectedWord = {
@@ -606,7 +667,10 @@ fun EditorScreen(
                                     padHeightPx = padSize.height.toFloat()
                                 )
                             },
-                            onDeleteSelectedWord = { viewModel.deleteSelectedWord() }
+                            onDeleteSelectedWord = { viewModel.deleteSelectedWord() },
+                            onDeleteLine = { lineIdx, layout ->
+                                viewModel.deleteLine(lineIdx, layout)
+                            }
                         )
 
                         // Compact floating one-tap print status banner (never steals paper layout space)
@@ -749,6 +813,122 @@ fun EditorScreen(
                             }
                         }
 
+                        // Compact page indicator / navigation pill opposite the direction badge
+                        val totalPages = latestLayout?.totalPages ?: 1
+                        val currentPage = estimateCurrentPageIndex().coerceIn(0, (totalPages - 1).coerceAtLeast(0))
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            tonalElevation = 1.dp,
+                            shadowElevation = 2.dp,
+                            modifier = Modifier
+                                .align(
+                                    if (state.direction == WritingDirection.RTL) {
+                                        AbsoluteAlignment.TopRight
+                                    } else {
+                                        AbsoluteAlignment.TopLeft
+                                    }
+                                )
+                                .padding(6.dp)
+                                .testTag("editor_page_nav_pill")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (totalPages > 1) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = currentPage > 0) {
+                                                scrollToPage((currentPage - 1).coerceAtLeast(0))
+                                            }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronLeft,
+                                            contentDescription = strings.cdPrevPage,
+                                            tint = if (currentPage > 0) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else MaterialTheme.colorScheme.outlineVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = strings.editorPageIndicator(currentPage + 1, totalPages),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(
+                                        horizontal = if (totalPages > 1) 2.dp else 10.dp,
+                                        vertical = 6.dp
+                                    )
+                                )
+                                if (totalPages > 1) {
+                                    Box(
+                                        contentAlignment = Alignment.Center,
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(32.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .clickable(enabled = currentPage < totalPages - 1) {
+                                                scrollToPage((currentPage + 1).coerceAtMost(totalPages - 1))
+                                            }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.ChevronRight,
+                                            contentDescription = strings.cdNextPage,
+                                            tint = if (currentPage < totalPages - 1) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else MaterialTheme.colorScheme.outlineVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        // Subtle active freed-line writing indicator
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = !state.isSelectLinesMode && state.activeTargetLineIndex != null && printStatus is PrintJobStatus.Idle,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 6.dp)
+                        ) {
+                            val activeLine = (state.activeTargetLineIndex ?: 0) + 1
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.94f),
+                                shadowElevation = 3.dp,
+                                modifier = Modifier.testTag("active_target_line_banner")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(start = 10.dp)
+                                ) {
+                                    Text(
+                                        text = strings.editorActiveLineHint(activeLine),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    IconButton(
+                                        onClick = { viewModel.clearTargetLine() },
+                                        modifier = Modifier.testTag("clear_target_line_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Close,
+                                            contentDescription = strings.cancel,
+                                            tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
                         // Compact line selection action bar when active
                         if (state.isSelectLinesMode) {
                             Surface(
@@ -761,14 +941,31 @@ fun EditorScreen(
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 ) {
                                     Text(
                                         text = strings.editorSelectedLinesCount(state.selectedLineIndices.size),
                                         style = MaterialTheme.typography.labelMedium,
                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                     )
+                                    IconButton(
+                                        onClick = {
+                                            latestLayout?.let { layout ->
+                                                viewModel.deleteSelectedLines(layout)
+                                            }
+                                        },
+                                        enabled = state.selectedLineIndices.isNotEmpty() && latestLayout != null,
+                                        modifier = Modifier.testTag("delete_selected_lines_button")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.DeleteOutline,
+                                            contentDescription = strings.editorDeleteSelectedLines,
+                                            tint = if (state.selectedLineIndices.isNotEmpty()) {
+                                                MaterialTheme.colorScheme.error
+                                            } else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.4f)
+                                        )
+                                    }
                                     TextButton(
                                         onClick = { viewModel.clearLineSelection() },
                                         modifier = Modifier.height(48.dp)
@@ -852,7 +1049,7 @@ fun EditorScreen(
                         onStrokeEnd = { viewModel.onPadStrokeEnd(settings.autoLiftDelaySec) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.30f)
+                            .weight(0.28f)
                             .onGloballyPositioned { coords ->
                                 padOrigin = coords.positionInRoot()
                             }
@@ -874,7 +1071,7 @@ fun EditorScreen(
                                 val noteStrokeW = PathSmoothing.strokeWidthForNotebook(
                                     drawScope = this,
                                     thicknessName = stroke.thicknessName,
-                                    liftedWordScale = settings.liftedWordScale
+                                    liftedWordScale = flight.token.scaleFactor
                                 )
                                 val curStrokeW = lerp(padStrokeW, noteStrokeW, t)
                                 PathSmoothing.drawVectorStroke(
@@ -953,6 +1150,53 @@ fun EditorScreen(
         )
     }
 
+    if (showResizePageDialog) {
+        AlertDialog(
+            onDismissRequest = { showResizePageDialog = false },
+            title = { Text(strings.editorResizePageTitle) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = strings.editorResizePageDesc,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        WordSizePreset.entries.forEach { preset ->
+                            val label = when (preset) {
+                                WordSizePreset.SMALL -> strings.wordSizeSmall
+                                WordSizePreset.MEDIUM -> strings.wordSizeMedium
+                                WordSizePreset.LARGE -> strings.wordSizeLarge
+                            }
+                            Button(
+                                onClick = {
+                                    viewModel.resizeAllTokens(preset.scale)
+                                    showResizePageDialog = false
+                                },
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 8.dp),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("resize_page_${preset.name}")
+                            ) {
+                                Text(label, maxLines = 1)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = { showResizePageDialog = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
     lineNoteTargetIndex?.let { lineIdx ->
         var noteText by remember(lineIdx, state.lineNotes) {
             mutableStateOf(state.lineNotes[lineIdx].orEmpty())
@@ -976,6 +1220,30 @@ fun EditorScreen(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    TextButton(
+                        onClick = {
+                            latestLayout?.let { layout ->
+                                viewModel.deleteLine(lineIdx, layout)
+                            }
+                            lineNoteTargetIndex = null
+                        },
+                        enabled = latestLayout != null,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("dialog_delete_line_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.DeleteSweep,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.editorDeleteLine,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
                 }
             },
             confirmButton = {

@@ -5,6 +5,8 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.NotebookRepository
+import com.example.engine.NotebookLayoutEngine
+import com.example.engine.NotebookLayoutResult
 import com.example.engine.WordLifterEngine
 import com.example.model.DrawingTool
 import com.example.model.InkColor
@@ -34,6 +36,13 @@ data class LiftWordEvent(
     val insertIndex: Int?
 )
 
+private data class EditorSnapshot(
+    val tokens: List<LiftedToken>,
+    val lineNotes: Map<Int, String>,
+    val activeTargetLineIndex: Int?,
+    val editingInsertIndex: Int?
+)
+
 data class EditorUiState(
     val notebookId: String = "",
     val title: String = "",
@@ -49,6 +58,7 @@ data class EditorUiState(
     val isSelectLinesMode: Boolean = false,
     val selectedLineIndices: Set<Int> = emptySet(),
     val editingInsertIndex: Int? = null,
+    val activeTargetLineIndex: Int? = null,
     val liftProgress: Float = 0f,
     val isCountingDown: Boolean = false,
     val canUndo: Boolean = false,
@@ -67,14 +77,15 @@ class EditorViewModel(
     private val _liftEvents = MutableSharedFlow<LiftWordEvent>(extraBufferCapacity = 16)
     val liftEvents: SharedFlow<LiftWordEvent> = _liftEvents.asSharedFlow()
 
-    private val undoStack = ArrayDeque<List<LiftedToken>>()
-    private val redoStack = ArrayDeque<List<LiftedToken>>()
+    private val undoStack = ArrayDeque<EditorSnapshot>()
+    private val redoStack = ArrayDeque<EditorSnapshot>()
     private var createdAt: Long = System.currentTimeMillis()
     private var countdownJob: Job? = null
     private var draftSaveJob: Job? = null
     private var isTouchingPad = false
     private var padHeightPx: Float = 0f
     private var latestScrollY: Int = 0
+    private var latestNewWordScale: Float = 0.68f
 
     init {
         viewModelScope.launch {
@@ -101,6 +112,10 @@ class EditorViewModel(
 
     fun updatePadHeight(heightPx: Float) {
         if (heightPx > 0f) padHeightPx = heightPx
+    }
+
+    fun updateNewWordScale(scale: Float) {
+        latestNewWordScale = scale.coerceIn(0.50f, 1.40f)
     }
 
     fun onScrollChanged(scrollY: Int) {
@@ -169,6 +184,32 @@ class EditorViewModel(
         }
     }
 
+    /**
+     * Tapping an empty or freed line positions the active insertion cursor directly inside
+     * that line so new handwriting fills the deleted/empty space immediately.
+     */
+    fun selectLineForWriting(lineIndex: Int, layout: NotebookLayoutResult) {
+        val state = _uiState.value
+        val insertIdx = NotebookLayoutEngine.findInsertionIndexForLine(
+            tokens = state.tokens,
+            layout = layout,
+            targetLineIndex = lineIndex
+        )
+        _uiState.update {
+            it.copy(
+                selectedTokenId = null,
+                editingInsertIndex = insertIdx,
+                activeTargetLineIndex = lineIndex.coerceAtLeast(0)
+            )
+        }
+    }
+
+    fun clearTargetLine() {
+        _uiState.update {
+            it.copy(editingInsertIndex = null, activeTargetLineIndex = null)
+        }
+    }
+
     fun toggleSelectLinesMode() {
         _uiState.update { state ->
             state.copy(
@@ -204,6 +245,140 @@ class EditorViewModel(
             state.copy(lineNotes = updated)
         }
         persistNow()
+    }
+
+    /**
+     * Deletes a single line's content, keeping its line slot intact and immediately placing
+     * the active writing cursor inside that freed space. Fully Undo/Redo-able.
+     */
+    fun deleteLine(lineIndex: Int, layout: NotebookLayoutResult) {
+        val state = _uiState.value
+        val result = NotebookLayoutEngine.deleteLines(
+            tokens = state.tokens,
+            layout = layout,
+            lineIndices = setOf(lineIndex),
+            lineNotes = state.lineNotes
+        )
+        if (result.tokens == state.tokens && result.lineNotes == state.lineNotes) return
+
+        pushUndoSnapshot(state)
+        _uiState.update {
+            it.copy(
+                tokens = result.tokens,
+                lineNotes = result.lineNotes,
+                editingInsertIndex = result.insertIndex,
+                activeTargetLineIndex = result.targetLineIndex,
+                selectedTokenId = null,
+                selectedLineIndices = it.selectedLineIndices - lineIndex,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+        persistNow()
+    }
+
+    fun deleteSelectedLines(layout: NotebookLayoutResult) {
+        val state = _uiState.value
+        if (state.selectedLineIndices.isEmpty()) return
+        val result = NotebookLayoutEngine.deleteLines(
+            tokens = state.tokens,
+            layout = layout,
+            lineIndices = state.selectedLineIndices,
+            lineNotes = state.lineNotes
+        )
+        if (result.tokens == state.tokens && result.lineNotes == state.lineNotes) return
+
+        pushUndoSnapshot(state)
+        _uiState.update {
+            it.copy(
+                tokens = result.tokens,
+                lineNotes = result.lineNotes,
+                editingInsertIndex = result.insertIndex,
+                activeTargetLineIndex = result.targetLineIndex,
+                selectedTokenId = null,
+                selectedLineIndices = emptySet(),
+                isSelectLinesMode = false,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+        persistNow()
+    }
+
+    /**
+     * Compacts redundant empty lines upward on user request, keeping all remaining content
+     * and remapping lineNotes safely. Fully Undo/Redo-able.
+     */
+    fun compactEmptyLines() {
+        val state = _uiState.value
+        val (compactedTokens, remappedNotes) = NotebookLayoutEngine.compactEmptyLines(
+            tokens = state.tokens,
+            lineNotes = state.lineNotes
+        )
+        if (compactedTokens == state.tokens && remappedNotes == state.lineNotes) return
+
+        pushUndoSnapshot(state)
+        _uiState.update {
+            it.copy(
+                tokens = compactedTokens,
+                lineNotes = remappedNotes,
+                editingInsertIndex = null,
+                activeTargetLineIndex = null,
+                selectedTokenId = null,
+                selectedLineIndices = emptySet(),
+                isSelectLinesMode = false,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+        persistNow()
+    }
+
+    /**
+     * Explicitly resizes ALL existing words on the page (separate from the new-word size preset).
+     * Preserves original vector coordinates and stroke quality; fully Undo/Redo-able.
+     */
+    fun resizeAllTokens(newScale: Float) {
+        val state = _uiState.value
+        if (state.tokens.none { it.type == WordTokenType.WORD }) return
+        val clamped = newScale.coerceIn(0.50f, 1.40f)
+        pushUndoSnapshot(state)
+        val resized = state.tokens.map { token ->
+            if (token.type == WordTokenType.WORD) token.copy(scaleFactor = clamped) else token
+        }
+        _uiState.update {
+            it.copy(
+                tokens = resized,
+                selectedTokenId = null,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+        persistNow()
+    }
+
+    fun addNewPage(currentTotalLines: Int): Int {
+        val state = _uiState.value
+        val updated = NotebookLayoutEngine.tokensForNewPage(
+            tokens = state.tokens,
+            currentTotalLines = currentTotalLines
+        )
+        if (updated.size != state.tokens.size) {
+            pushUndoSnapshot(state)
+            _uiState.update {
+                it.copy(
+                    tokens = updated,
+                    editingInsertIndex = null,
+                    activeTargetLineIndex = null,
+                    selectedTokenId = null,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty()
+                )
+            }
+            persistNow()
+        }
+        val newLineCount = updated.count { it.type == WordTokenType.LINE_BREAK } + 1
+        return NotebookLayoutEngine.pageIndexForLine(newLineCount - 1)
     }
 
     fun onPadStrokeStart(point: VecPoint) {
@@ -306,7 +481,6 @@ class EditorViewModel(
         _uiState.update {
             it.copy(
                 padStrokes = emptyList(),
-                editingInsertIndex = null,
                 liftProgress = 0f,
                 isCountingDown = false
             )
@@ -318,15 +492,17 @@ class EditorViewModel(
         cancelCountdown()
         val state = _uiState.value
         if (state.tokens.isEmpty() && state.padStrokes.isEmpty()) return
-        pushUndoSnapshot(state.tokens)
+        pushUndoSnapshot(state)
         _uiState.update {
             it.copy(
                 tokens = emptyList(),
                 padStrokes = emptyList(),
+                lineNotes = emptyMap(),
                 selectedTokenId = null,
                 selectedLineIndices = emptySet(),
                 isSelectLinesMode = false,
                 editingInsertIndex = null,
+                activeTargetLineIndex = null,
                 liftProgress = 0f,
                 isCountingDown = false,
                 canUndo = undoStack.isNotEmpty(),
@@ -343,24 +519,44 @@ class EditorViewModel(
         if (strokesToLift.isEmpty()) return
 
         val baselineY = if (padHeightPx > 0f) padHeightPx * WordLifterEngine.PAD_BASELINE_RATIO else null
-        val normalized = WordLifterEngine.normalizeWord(strokesToLift, padBaselineY = baselineY) ?: return
+        // Stamp latestNewWordScale ONLY on the new word — old words remain completely untouched!
+        val normalized = WordLifterEngine.normalizeWord(
+            strokes = strokesToLift,
+            padBaselineY = baselineY,
+            tokenScale = latestNewWordScale
+        ) ?: return
         val insertIdx = currentState.editingInsertIndex
+        val keepTargetLine = currentState.activeTargetLineIndex
 
-        pushUndoSnapshot(currentState.tokens)
+        pushUndoSnapshot(currentState)
         val updatedTokens = currentState.tokens.toMutableList()
-        val actualInsertIdx = if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
+        val actualInsertIdx: Int?
+        val nextInsertIdx: Int?
+        val nextTargetLine: Int?
+        if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
             updatedTokens.add(insertIdx, normalized.token)
-            insertIdx
+            actualInsertIdx = insertIdx
+            // Stay inside the freed/selected line so the user can keep writing multi-word entries!
+            if (keepTargetLine != null) {
+                nextInsertIdx = insertIdx + 1
+                nextTargetLine = keepTargetLine
+            } else {
+                nextInsertIdx = null
+                nextTargetLine = null
+            }
         } else {
             updatedTokens.add(normalized.token)
-            null
+            actualInsertIdx = null
+            nextInsertIdx = null
+            nextTargetLine = null
         }
 
         _uiState.update {
             it.copy(
                 tokens = updatedTokens,
                 padStrokes = emptyList(),
-                editingInsertIndex = null,
+                editingInsertIndex = nextInsertIdx,
+                activeTargetLineIndex = nextTargetLine,
                 liftProgress = 0f,
                 isCountingDown = false,
                 selectedTokenId = null,
@@ -382,11 +578,19 @@ class EditorViewModel(
 
     fun insertNewLine() {
         val current = _uiState.value
-        pushUndoSnapshot(current.tokens)
+        pushUndoSnapshot(current)
         val lineBreak = LiftedToken(id = UUID.randomUUID().toString(), type = WordTokenType.LINE_BREAK)
+        val insertIdx = current.editingInsertIndex
+        val updatedTokens = if (insertIdx != null && insertIdx in 0..current.tokens.size) {
+            current.tokens.toMutableList().apply { add(insertIdx, lineBreak) }
+        } else {
+            current.tokens + lineBreak
+        }
         _uiState.update {
             it.copy(
-                tokens = it.tokens + lineBreak,
+                tokens = updatedTokens,
+                editingInsertIndex = null,
+                activeTargetLineIndex = null,
                 selectedTokenId = null,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty()
@@ -397,11 +601,18 @@ class EditorViewModel(
 
     fun insertExtraSpace() {
         val current = _uiState.value
-        pushUndoSnapshot(current.tokens)
+        pushUndoSnapshot(current)
         val space = LiftedToken(id = UUID.randomUUID().toString(), type = WordTokenType.SPACE)
+        val insertIdx = current.editingInsertIndex
+        val (updatedTokens, nextIdx) = if (insertIdx != null && insertIdx in 0..current.tokens.size) {
+            current.tokens.toMutableList().apply { add(insertIdx, space) } to (insertIdx + 1)
+        } else {
+            (current.tokens + space) to null
+        }
         _uiState.update {
             it.copy(
-                tokens = it.tokens + space,
+                tokens = updatedTokens,
+                editingInsertIndex = if (current.activeTargetLineIndex != null) nextIdx else null,
                 selectedTokenId = null,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty()
@@ -413,7 +624,9 @@ class EditorViewModel(
     fun deleteSelectedWord() {
         val state = _uiState.value
         val targetId = state.selectedTokenId ?: return
-        pushUndoSnapshot(state.tokens)
+        val removedIdx = state.tokens.indexOfFirst { it.id == targetId }
+        if (removedIdx < 0) return
+        pushUndoSnapshot(state)
         _uiState.update {
             it.copy(
                 tokens = it.tokens.filterNot { token -> token.id == targetId },
@@ -434,7 +647,7 @@ class EditorViewModel(
         if (token.type != WordTokenType.WORD) return
 
         cancelCountdown()
-        pushUndoSnapshot(state.tokens)
+        pushUndoSnapshot(state)
         val restoredStrokes = WordLifterEngine.denormalizeWordIntoPad(
             token = token,
             padWidthPx = padWidthPx,
@@ -446,6 +659,7 @@ class EditorViewModel(
                 tokens = it.tokens.toMutableList().apply { removeAt(index) },
                 padStrokes = restoredStrokes,
                 editingInsertIndex = index,
+                activeTargetLineIndex = null,
                 selectedTokenId = null,
                 activeTool = DrawingTool.PEN,
                 liftProgress = 0f,
@@ -459,12 +673,22 @@ class EditorViewModel(
 
     fun undo() {
         if (undoStack.isEmpty()) return
-        val currentTokens = _uiState.value.tokens
-        redoStack.addLast(currentTokens)
+        val current = _uiState.value
+        redoStack.addLast(
+            EditorSnapshot(
+                tokens = current.tokens,
+                lineNotes = current.lineNotes,
+                activeTargetLineIndex = current.activeTargetLineIndex,
+                editingInsertIndex = current.editingInsertIndex
+            )
+        )
         val previous = undoStack.removeLast()
         _uiState.update {
             it.copy(
-                tokens = previous,
+                tokens = previous.tokens,
+                lineNotes = previous.lineNotes,
+                activeTargetLineIndex = previous.activeTargetLineIndex,
+                editingInsertIndex = previous.editingInsertIndex,
                 selectedTokenId = null,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty()
@@ -475,12 +699,22 @@ class EditorViewModel(
 
     fun redo() {
         if (redoStack.isEmpty()) return
-        val currentTokens = _uiState.value.tokens
-        undoStack.addLast(currentTokens)
+        val current = _uiState.value
+        undoStack.addLast(
+            EditorSnapshot(
+                tokens = current.tokens,
+                lineNotes = current.lineNotes,
+                activeTargetLineIndex = current.activeTargetLineIndex,
+                editingInsertIndex = current.editingInsertIndex
+            )
+        )
         val next = redoStack.removeLast()
         _uiState.update {
             it.copy(
-                tokens = next,
+                tokens = next.tokens,
+                lineNotes = next.lineNotes,
+                activeTargetLineIndex = next.activeTargetLineIndex,
+                editingInsertIndex = next.editingInsertIndex,
                 selectedTokenId = null,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty()
@@ -489,11 +723,18 @@ class EditorViewModel(
         persistNow()
     }
 
-    private fun pushUndoSnapshot(tokens: List<LiftedToken>) {
+    private fun pushUndoSnapshot(state: EditorUiState) {
         if (undoStack.size >= 40) {
             undoStack.removeFirst()
         }
-        undoStack.addLast(tokens)
+        undoStack.addLast(
+            EditorSnapshot(
+                tokens = state.tokens,
+                lineNotes = state.lineNotes,
+                activeTargetLineIndex = state.activeTargetLineIndex,
+                editingInsertIndex = state.editingInsertIndex
+            )
+        )
         redoStack.clear()
     }
 

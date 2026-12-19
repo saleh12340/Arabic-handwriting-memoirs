@@ -131,7 +131,7 @@ object PathSmoothing {
 
     fun strokeWidthForPad(drawScope: DrawScope, thicknessName: String): Float {
         val thickness = StrokeThickness.fromName(thicknessName)
-        return with(drawScope) { thickness.padStrokeDp * density }
+        return with(drawScope) { (thickness.padStrokeDp * 0.82f * density).coerceAtLeast(1.8f) }
     }
 
     fun strokeWidthForNotebook(
@@ -140,6 +140,6 @@ object PathSmoothing {
         liftedWordScale: Float
     ): Float {
         val thickness = StrokeThickness.fromName(thicknessName)
-        return with(drawScope) { (thickness.notebookStrokeDp * density * liftedWordScale).coerceAtLeast(1.2f) }
+        return with(drawScope) { (thickness.notebookStrokeDp * density * liftedWordScale).coerceAtLeast(1.05f) }
     }
 }

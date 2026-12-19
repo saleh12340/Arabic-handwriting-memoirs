@@ -35,6 +35,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.Tag
@@ -96,15 +97,19 @@ fun NotebookPaperCanvas(
     selectedTokenId: String?,
     isSelectLinesMode: Boolean,
     selectedLineIndices: Set<Int>,
+    activeTargetLineIndex: Int? = null,
     hiddenTokenIds: Set<String>,
     scrollState: ScrollState,
     onCanvasWidthMeasured: (Float) -> Unit,
     onSheetOriginMeasured: (Offset) -> Unit = {},
+    onLayoutComputed: (NotebookLayoutResult) -> Unit = {},
     onWordTapped: (String?) -> Unit,
+    onEmptyLineTapped: (Int, NotebookLayoutResult) -> Unit = { _, _ -> },
     onLineToggleSelect: (Int) -> Unit,
     onOpenLineNote: (Int) -> Unit,
     onEditSelectedWord: () -> Unit,
     onDeleteSelectedWord: () -> Unit,
+    onDeleteLine: (Int, NotebookLayoutResult) -> Unit = { _, _ -> },
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -184,9 +189,11 @@ fun NotebookPaperCanvas(
                 liftedWordScale = liftedWordScale,
                 padReferenceHeightPx = padReferenceHeightPx
             )
+            onLayoutComputed(layout)
 
             val minLinesForViewport = (viewportHeightPx / lineHeightPx).toInt() + 2
-            val totalLines = maxOf(layout.totalLines + 4, minLinesForViewport)
+            val maxTargetLine = activeTargetLineIndex ?: 0
+            val totalLines = maxOf(layout.totalLines + 4, maxTargetLine + 3, minLinesForViewport)
             val totalCanvasHeightDp = with(density) { (topPaddingPx + totalLines * lineHeightPx).toDp() }
             val nonEmptyLines = layout.placedWords.map { it.lineIndex }.distinct().sorted()
             val selectedPlaced = layout.placedWords.firstOrNull { it.token.id == selectedTokenId }
@@ -222,7 +229,7 @@ fun NotebookPaperCanvas(
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(layout.placedWords, selectedTokenId, isSelectLinesMode) {
+                                .pointerInput(layout, selectedTokenId, isSelectLinesMode, nonEmptyLines) {
                                     detectTapGestures(
                                         onDoubleTap = {
                                             if (kotlin.math.abs(zoomScale - 1f) > 0.02f) {
@@ -230,8 +237,10 @@ fun NotebookPaperCanvas(
                                             }
                                         },
                                         onTap = { tapOffset ->
+                                            val tappedLine = ((tapOffset.y - topPaddingPx) / lineHeightPx)
+                                                .toInt()
+                                                .coerceAtLeast(0)
                                             if (isSelectLinesMode) {
-                                                val tappedLine = ((tapOffset.y - topPaddingPx) / lineHeightPx).toInt()
                                                 if (tappedLine in nonEmptyLines) {
                                                     onLineToggleSelect(tappedLine)
                                                 }
@@ -246,7 +255,14 @@ fun NotebookPaperCanvas(
                                                 )
                                                 expanded.contains(tapOffset)
                                             }
-                                            onWordTapped(hit?.token?.id)
+                                            if (hit != null) {
+                                                onWordTapped(hit.token.id)
+                                            } else if (selectedTokenId != null) {
+                                                onWordTapped(null)
+                                            } else if (tappedLine < layout.totalLines) {
+                                                // Tapping any empty/freed line moves the cursor directly into it
+                                                onEmptyLineTapped(tappedLine, layout)
+                                            }
                                         }
                                     )
                                 }
@@ -271,14 +287,47 @@ fun NotebookPaperCanvas(
                                 )
                             }
 
-                            // Active insertion cursor
+                            // Highlight active target/freed line so the user knows where new words will land
+                            if (!isSelectLinesMode && activeTargetLineIndex != null && activeTargetLineIndex >= 0) {
+                                val targetTop = topPaddingPx + activeTargetLineIndex * lineHeightPx
+                                drawRect(
+                                    color = cursorColor.copy(alpha = 0.08f),
+                                    topLeft = Offset(0f, targetTop),
+                                    size = Size(size.width, lineHeightPx)
+                                )
+                            }
+
+                            // Active insertion cursor (anchors inside freed/target line if selected)
                             if (!isSelectLinesMode) {
-                                val cursor = layout.cursorAnchor
+                                val targetLine = activeTargetLineIndex
+                                val (cx, topY, bottomY) = if (targetLine != null && targetLine >= 0) {
+                                    val wordsOnTarget = layout.placedWords.filter { it.lineIndex == targetLine }
+                                    val anchorX = if (direction == WritingDirection.RTL) {
+                                        if (wordsOnTarget.isEmpty()) {
+                                            size.width - horizontalPaddingPx
+                                        } else {
+                                            (wordsOnTarget.minOf { it.rect.left } - wordSpacingPx)
+                                                .coerceAtLeast(horizontalPaddingPx)
+                                        }
+                                    } else {
+                                        if (wordsOnTarget.isEmpty()) {
+                                            horizontalPaddingPx
+                                        } else {
+                                            (wordsOnTarget.maxOf { it.rect.right } + wordSpacingPx)
+                                                .coerceAtMost(size.width - horizontalPaddingPx)
+                                        }
+                                    }
+                                    val lineTop = topPaddingPx + targetLine * lineHeightPx
+                                    Triple(anchorX, lineTop + lineHeightPx * 0.18f, lineTop + lineHeightPx * 0.80f)
+                                } else {
+                                    val cursor = layout.cursorAnchor
+                                    Triple(cursor.x, cursor.topY, cursor.bottomY)
+                                }
                                 drawLine(
                                     color = cursorColor.copy(alpha = cursorAlpha),
-                                    start = Offset(cursor.x, cursor.topY),
-                                    end = Offset(cursor.x, cursor.bottomY),
-                                    strokeWidth = 2.2.dp.toPx()
+                                    start = Offset(cx, topY),
+                                    end = Offset(cx, bottomY),
+                                    strokeWidth = 2.4.dp.toPx()
                                 )
                             }
 
@@ -308,7 +357,7 @@ fun NotebookPaperCanvas(
                                     val strokeW = PathSmoothing.strokeWidthForNotebook(
                                         drawScope = this,
                                         thicknessName = stroke.thicknessName,
-                                        liftedWordScale = liftedWordScale
+                                        liftedWordScale = placed.token.scaleFactor
                                     )
                                     PathSmoothing.drawVectorStroke(
                                         drawScope = this,
@@ -395,7 +444,7 @@ fun NotebookPaperCanvas(
                                 if (selectedPlaced == null) {
                                     IntOffset.Zero
                                 } else {
-                                    val menuWidthPx = with(density) { 276.dp.roundToPx() }
+                                    val menuWidthPx = with(density) { 316.dp.roundToPx() }
                                     val menuHeightPx = with(density) { 48.dp.roundToPx() }
                                     val gapPx = with(density) { 8.dp.roundToPx() }
                                     val rawX = (selectedPlaced.rect.center.x - menuWidthPx / 2f).roundToInt()
@@ -447,18 +496,36 @@ fun NotebookPaperCanvas(
                                     if (selectedPlaced != null) {
                                         Row(
                                             verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
                                             modifier = Modifier
+                                                .minimumInteractiveComponentSize()
                                                 .clip(RoundedCornerShape(10.dp))
                                                 .clickable { onOpenLineNote(selectedPlaced.lineIndex) }
-                                                .height(48.dp)
-                                                .padding(horizontal = 8.dp)
+                                                .size(48.dp)
                                                 .testTag("line_note_action")
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Rounded.Tag,
                                                 contentDescription = strings.editorLineNote,
                                                 tint = MaterialTheme.colorScheme.secondary,
-                                                modifier = Modifier.size(16.dp)
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .clickable { onDeleteLine(selectedPlaced.lineIndex, layout) }
+                                                .size(48.dp)
+                                                .testTag("delete_line_action")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Rounded.DeleteSweep,
+                                                contentDescription = strings.editorDeleteLine,
+                                                tint = MaterialTheme.colorScheme.error,
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }

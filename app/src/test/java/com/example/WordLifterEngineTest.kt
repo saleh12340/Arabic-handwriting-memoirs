@@ -61,7 +61,8 @@ class WordLifterEngineTest {
             horizontalPaddingPx = 20f,
             wordSpacingPx = 14f,
             liftedWordScale = 1.0f,
-            padReferenceHeightPx = 200f
+            padReferenceHeightPx = 200f,
+            useTokenScaleFactor = false
         )
         assertEquals(2, ltrLayout.totalLines)
         assertEquals(0, ltrLayout.placedWords[0].lineIndex)
@@ -78,7 +79,8 @@ class WordLifterEngineTest {
             horizontalPaddingPx = 20f,
             wordSpacingPx = 14f,
             liftedWordScale = 1.0f,
-            padReferenceHeightPx = 200f
+            padReferenceHeightPx = 200f,
+            useTokenScaleFactor = false
         )
         assertEquals(2, rtlLayout.totalLines)
         assertEquals(0, rtlLayout.placedWords[0].lineIndex)

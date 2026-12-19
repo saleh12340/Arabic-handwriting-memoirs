@@ -50,7 +50,8 @@ object WordLifterEngine {
 
     fun normalizeWord(
         strokes: List<VectorStroke>,
-        padBaselineY: Float? = null
+        padBaselineY: Float? = null,
+        tokenScale: Float = 0.78f
     ): NormalizedWordResult? {
         val nonEmpty = strokes.filter { it.points.isNotEmpty() }
         if (nonEmpty.isEmpty()) return null
@@ -86,6 +87,7 @@ object WordLifterEngine {
             width = safeW,
             height = safeH,
             baselineRatio = baselineRatio,
+            scaleFactor = tokenScale.coerceIn(0.50f, 1.40f),
             createdAt = System.currentTimeMillis()
         )
 

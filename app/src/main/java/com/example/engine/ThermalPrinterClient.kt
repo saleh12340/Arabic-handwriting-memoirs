@@ -114,10 +114,12 @@ class ThermalPrintJobRunner(
         stopRequested.set(false)
         var connection: EscPosConnection? = null
         val jobId = jobCounter.incrementAndGet()
+        var builtBytes = ByteArray(0)
 
         try {
             // Build a brand-new, clean ByteArray for this job only
             val bytes = payloadBuilder()
+            builtBytes = bytes
             if (bytes.isEmpty()) {
                 return@withContext ThermalPrintResult.Error("لا يوجد محتوى للطباعة في النطاق المحدد")
             }
@@ -133,6 +135,7 @@ class ThermalPrintJobRunner(
 
             if (stopRequested.get()) {
                 lastJobAborted.set(true)
+                ThermalPrintDiagnostics.record(jobId, builtBytes, "STOPPED_BEFORE_SEND")
                 return@withContext ThermalPrintResult.Stopped
             }
 
@@ -141,6 +144,7 @@ class ThermalPrintJobRunner(
             while (offset < total) {
                 if (stopRequested.get()) {
                     lastJobAborted.set(true)
+                    ThermalPrintDiagnostics.record(jobId, builtBytes, "STOPPED_MID_SEND")
                     return@withContext ThermalPrintResult.Stopped
                 }
                 val count = minOf(chunkSize, total - offset)
@@ -159,12 +163,15 @@ class ThermalPrintJobRunner(
                 delay(drainBeforeCloseMs)
             }
 
+            ThermalPrintDiagnostics.record(jobId, builtBytes, "SUCCESS")
             ThermalPrintResult.Success(jobId)
         } catch (ioe: IOException) {
             lastJobAborted.set(true)
             if (stopRequested.get()) {
+                ThermalPrintDiagnostics.record(jobId, builtBytes, "STOPPED_IO")
                 ThermalPrintResult.Stopped
             } else {
+                ThermalPrintDiagnostics.record(jobId, builtBytes, "ERROR_IO")
                 ThermalPrintResult.Error(
                     message = ioe.localizedMessage?.takeIf { it.isNotBlank() }
                         ?: "فقد الاتصال بالطابعة — تحقق من تشغيلها ثم أعد المحاولة",
@@ -173,12 +180,14 @@ class ThermalPrintJobRunner(
             }
         } catch (se: SecurityException) {
             lastJobAborted.set(true)
+            ThermalPrintDiagnostics.record(jobId, builtBytes, "ERROR_PERMISSION")
             ThermalPrintResult.Error(
                 message = "تم رفض إذن البلوتوث",
                 isPermissionMissing = true
             )
         } catch (t: Throwable) {
             lastJobAborted.set(true)
+            ThermalPrintDiagnostics.record(jobId, builtBytes, "ERROR_UNKNOWN")
             ThermalPrintResult.Error(
                 message = t.localizedMessage?.takeIf { it.isNotBlank() } ?: "تعذّر إرسال مهمة الطباعة",
                 isConnectionLost = true

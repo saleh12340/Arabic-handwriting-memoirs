@@ -83,6 +83,7 @@ import com.example.engine.NotebookLayoutEngine
 import com.example.engine.PairedPrinterDevice
 import com.example.engine.PrintJobStatus
 import com.example.engine.ThermalPaperWidth
+import com.example.engine.ThermalPrintDiagnostics
 import com.example.engine.ThermalPrintEngine
 import com.example.engine.ThermalPrintMode
 import com.example.engine.ThermalPrintOptions
@@ -158,6 +159,10 @@ fun ThermalPrintScreen(
     var targetPageIndex by remember(totalPages) {
         mutableIntStateOf((totalPages - 1).coerceAtLeast(0))
     }
+    var selectedPageIndices by remember(totalPages) {
+        mutableStateOf(setOf((totalPages - 1).coerceAtLeast(0)))
+    }
+    val latestDiagnostic = remember(printStatus) { ThermalPrintDiagnostics.latest() }
 
     // Active printer prefers the persistently saved printer; never clears saved printer on disconnect
     val savedAddress = thermalSettings.savedPrinterAddress
@@ -186,11 +191,12 @@ fun ThermalPrintScreen(
         }
     }
 
-    val printOptions = remember(thermalSettings, printMode, customSelectedLines, targetPageIndex) {
+    val printOptions = remember(thermalSettings, printMode, customSelectedLines, selectedPageIndices, targetPageIndex) {
         ThermalPrintOptions.fromSettings(
             printerSettings = thermalSettings,
             mode = printMode,
             selectedLineIndices = customSelectedLines,
+            selectedPageIndices = selectedPageIndices,
             targetPageIndex = targetPageIndex
         )
     }
@@ -475,6 +481,18 @@ fun ThermalPrintScreen(
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                     }
+                                    if (latestDiagnostic != null) {
+                                        Text(
+                                            text = "${strings.thermalDiagnosticsLabel}: ${latestDiagnostic.crc32Hex} • ${latestDiagnostic.bandCount}b • ${latestDiagnostic.byteCount}B • ${if (latestDiagnostic.framingValid) "OK" else "ERR"}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = if (latestDiagnostic.framingValid) {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            } else {
+                                                MaterialTheme.colorScheme.error
+                                            },
+                                            modifier = Modifier.testTag("thermal_crc_diagnostic")
+                                        )
+                                    }
                                     if (!savedPrinterIsCurrentlyPaired) {
                                         Text(
                                             text = if (isArabic) {
@@ -582,9 +600,9 @@ fun ThermalPrintScreen(
                         }
 
                         if (printMode == ThermalPrintMode.FULL_PAGE && totalPages > 1) {
-                            Row(
+                            FlowRow(
                                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 (0 until totalPages).forEach { pageIdx ->
                                     FilterChip(
@@ -592,6 +610,36 @@ fun ThermalPrintScreen(
                                         onClick = { targetPageIndex = pageIdx },
                                         label = { Text(strings.editorPageIndicator(pageIdx + 1, totalPages)) },
                                         modifier = Modifier.height(48.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        if (printMode == ThermalPrintMode.SELECTED_PAGES) {
+                            Text(
+                                text = strings.thermalSelectedPagesHint,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                (0 until totalPages.coerceAtLeast(1)).forEach { pageIdx ->
+                                    val isSelected = pageIdx in selectedPageIndices
+                                    FilterChip(
+                                        selected = isSelected,
+                                        onClick = {
+                                            val updated = selectedPageIndices.toMutableSet()
+                                            if (!updated.add(pageIdx) && updated.size > 1) {
+                                                updated.remove(pageIdx)
+                                            }
+                                            selectedPageIndices = updated
+                                        },
+                                        label = { Text(strings.editorPageIndicator(pageIdx + 1, totalPages.coerceAtLeast(1))) },
+                                        modifier = Modifier
+                                            .height(48.dp)
+                                            .testTag("select_page_chip_$pageIdx")
                                     )
                                 }
                             }

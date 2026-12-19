@@ -25,10 +25,12 @@ enum class ThermalPaperWidth(val mm: Int, val widthDots: Int, val labelAr: Strin
 }
 
 enum class ThermalPrintMode(val labelAr: String, val labelEn: String) {
+    FULL_PAGE("الصفحة الحالية فقط", "Current page"),
+    SELECTED_LINES("السطور المحددة فقط", "Selected lines"),
     CURRENT_NOTE("الملاحظة الحالية فقط", "Current note only"),
-    SELECTED_LINES("السطور المحددة فقط", "Selected lines only"),
-    FULL_PAGE("الصفحة كاملة", "Full page"),
-    CUSTOM_GROUP("مجموعة ملاحظات مختارة", "Custom selected group")
+    CUSTOM_GROUP("مجموعة ملاحظات مختارة", "Custom group"),
+    SELECTED_PAGES("صفحات محددة", "Selected pages"),
+    ALL_PAGES("الدفتر بالكامل", "Full notebook")
 }
 
 data class ThermalPrintOptions(
@@ -45,6 +47,7 @@ data class ThermalPrintOptions(
     val horizontalMarginDots: Int = 8,  // 0..32
     val feedDotsAfterPrint: Int = 0,    // 0..80
     val selectedLineIndices: Set<Int> = emptySet(),
+    val selectedPageIndices: Set<Int> = emptySet(),
     val targetPageIndex: Int = 0
 ) {
     fun effectiveTrailingFeedDots(): Int {
@@ -76,6 +79,7 @@ data class ThermalPrintOptions(
             printerSettings: ThermalPrinterSettings,
             mode: ThermalPrintMode,
             selectedLineIndices: Set<Int> = emptySet(),
+            selectedPageIndices: Set<Int> = emptySet(),
             targetPageIndex: Int = 0
         ): ThermalPrintOptions = ThermalPrintOptions(
             paperWidth = ThermalPaperWidth.fromMm(printerSettings.paperWidthMm),
@@ -91,6 +95,7 @@ data class ThermalPrintOptions(
             horizontalMarginDots = printerSettings.horizontalMarginDots,
             feedDotsAfterPrint = printerSettings.feedDotsAfterPrint,
             selectedLineIndices = selectedLineIndices,
+            selectedPageIndices = selectedPageIndices,
             targetPageIndex = targetPageIndex
         )
     }
@@ -190,6 +195,17 @@ object ThermalPrintEngine {
             ThermalPrintMode.FULL_PAGE -> {
                 val pageRange = NotebookLayoutEngine.lineRangeForPage(options.targetPageIndex)
                 nonEmptyLines.filter { it in pageRange }.toSet()
+            }
+
+            ThermalPrintMode.SELECTED_PAGES -> {
+                val pages = if (options.selectedPageIndices.isEmpty()) setOf(options.targetPageIndex) else options.selectedPageIndices
+                nonEmptyLines.filter { lineIdx ->
+                    NotebookLayoutEngine.pageIndexForLine(lineIdx) in pages
+                }.toSet()
+            }
+
+            ThermalPrintMode.ALL_PAGES -> {
+                nonEmptyLines.toSet()
             }
         }
 
@@ -309,7 +325,8 @@ object ThermalPrintEngine {
             horizontalPaddingPx = horizontalMargin,
             wordSpacingPx = wordSpacingPx,
             liftedWordScale = wordScaleFactor,
-            padReferenceHeightPx = if (options.paperWidth == ThermalPaperWidth.MM_58) 180f else 220f
+            padReferenceHeightPx = if (options.paperWidth == ThermalPaperWidth.MM_58) 180f else 220f,
+            useTokenScaleFactor = false
         )
 
         val rawHeight = (24f + layout.totalLines * lineHeightPx + 36f)
