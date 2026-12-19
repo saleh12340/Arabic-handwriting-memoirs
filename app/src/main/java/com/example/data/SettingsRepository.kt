@@ -25,6 +25,7 @@ class SettingsRepository(private val context: Context) {
         val PAPER_STYLE = stringPreferencesKey("paper_style")
         val WORD_SPACING = floatPreferencesKey("word_spacing_dp")
         val LIFTED_WORD_SCALE = floatPreferencesKey("lifted_word_scale")
+        val LINE_HEIGHT_SCALE = floatPreferencesKey("line_height_scale")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
     }
@@ -37,9 +38,10 @@ class SettingsRepository(private val context: Context) {
                 ?: WritingDirection.RTL,
             paperStyle = prefs[Keys.PAPER_STYLE]
                 ?.let { runCatching { PaperStyle.valueOf(it) }.getOrNull() }
-                ?: PaperStyle.STANDARD_RULED,
-            wordSpacingDp = (prefs[Keys.WORD_SPACING] ?: 14f).coerceIn(6f, 32f),
-            liftedWordScale = (prefs[Keys.LIFTED_WORD_SCALE] ?: 1.0f).coerceIn(0.6f, 1.5f),
+                ?: PaperStyle.NARROW_RULED,
+            wordSpacingDp = (prefs[Keys.WORD_SPACING] ?: 9f).coerceIn(4f, 28f),
+            liftedWordScale = (prefs[Keys.LIFTED_WORD_SCALE] ?: 0.78f).coerceIn(0.55f, 1.4f),
+            lineHeightScale = (prefs[Keys.LINE_HEIGHT_SCALE] ?: 0.85f).coerceIn(0.65f, 1.35f),
             themeMode = prefs[Keys.THEME_MODE]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
@@ -62,11 +64,15 @@ class SettingsRepository(private val context: Context) {
     }
 
     suspend fun setWordSpacing(spacingDp: Float) {
-        context.settingsDataStore.edit { it[Keys.WORD_SPACING] = spacingDp.coerceIn(6f, 32f) }
+        context.settingsDataStore.edit { it[Keys.WORD_SPACING] = spacingDp.coerceIn(4f, 28f) }
     }
 
     suspend fun setLiftedWordScale(scale: Float) {
-        context.settingsDataStore.edit { it[Keys.LIFTED_WORD_SCALE] = scale.coerceIn(0.6f, 1.5f) }
+        context.settingsDataStore.edit { it[Keys.LIFTED_WORD_SCALE] = scale.coerceIn(0.55f, 1.4f) }
+    }
+
+    suspend fun setLineHeightScale(scale: Float) {
+        context.settingsDataStore.edit { it[Keys.LINE_HEIGHT_SCALE] = scale.coerceIn(0.65f, 1.35f) }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

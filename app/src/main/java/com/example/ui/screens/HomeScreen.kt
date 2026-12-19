@@ -195,7 +195,25 @@ fun HomeScreen(
                         .testTag("search_notebooks_input")
                 )
 
-                if (uiState.isLoaded && uiState.notebooks.isEmpty()) {
+                AnimatedVisibility(visible = uiState.searchQuery.isNotBlank()) {
+                    Surface(
+                        shape = RoundedCornerShape(10.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 8.dp)
+                            .testTag("search_disclaimer_banner")
+                    ) {
+                        Text(
+                            text = strings.searchDisclaimerBanner,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSecondaryContainer,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+                }
+
+                if (uiState.isLoaded && uiState.results.isEmpty()) {
                     EmptyLibraryState(
                         hasSearchQuery = uiState.searchQuery.isNotBlank(),
                         onCreateClick = { showCreateDialog = true },
@@ -217,9 +235,11 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(uiState.notebooks, key = { it.id }) { notebook ->
+                            items(uiState.results, key = { it.notebook.id }) { match ->
+                                val notebook = match.notebook
                                 NotebookCard(
                                     notebook = notebook,
+                                    matchSnippet = match.snippet,
                                     settings = settings,
                                     isCompactGrid = true,
                                     onClick = { onOpenNotebook(notebook.id) },
@@ -241,7 +261,8 @@ fun HomeScreen(
                             verticalArrangement = Arrangement.spacedBy(12.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(uiState.notebooks, key = { it.id }) { notebook ->
+                            items(uiState.results, key = { it.notebook.id }) { match ->
+                                val notebook = match.notebook
                                 val swipeState = rememberSwipeToDismissBoxState(
                                     confirmValueChange = { value ->
                                         when (value) {
@@ -313,6 +334,7 @@ fun HomeScreen(
                                 ) {
                                     NotebookCard(
                                         notebook = notebook,
+                                        matchSnippet = match.snippet,
                                         settings = settings,
                                         isCompactGrid = false,
                                         onClick = { onOpenNotebook(notebook.id) },
@@ -380,6 +402,7 @@ fun HomeScreen(
 @Composable
 private fun NotebookCard(
     notebook: Notebook,
+    matchSnippet: String? = null,
     settings: AppSettings,
     isCompactGrid: Boolean,
     onClick: () -> Unit,
@@ -461,6 +484,22 @@ private fun NotebookCard(
                         style = MaterialTheme.typography.labelSmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                    if (!matchSnippet.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Surface(
+                            shape = RoundedCornerShape(6.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                        ) {
+                            Text(
+                                text = matchSnippet,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
                 }
 
                 Box {

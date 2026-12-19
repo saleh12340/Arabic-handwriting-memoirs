@@ -11,5 +11,8 @@ data class NotebookEntity(
     val tokensJson: String,
     val wordCount: Int,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val lastScrollY: Int = 0,
+    val lineNotesJson: String = "{}",
+    val draftPadJson: String = "[]"
 )

@@ -33,12 +33,16 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.AutoFixNormal
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
-import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.SpaceBar
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -61,6 +65,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -69,6 +74,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.AbsoluteAlignment
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -92,6 +98,7 @@ import com.example.engine.NotebookExporter
 import com.example.engine.NotebookLayoutEngine
 import com.example.engine.PathSmoothing
 import com.example.model.AppSettings
+import com.example.model.DrawingTool
 import com.example.model.InkColor
 import com.example.model.LiftedToken
 import com.example.model.PaperStyle
@@ -104,6 +111,7 @@ import com.example.ui.viewmodel.EditorUiState
 import com.example.ui.viewmodel.EditorViewModel
 import com.example.ui.viewmodel.LiftWordEvent
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 
 private class FlyingWordState(
@@ -119,6 +127,7 @@ fun EditorScreen(
     state: EditorUiState,
     settings: AppSettings,
     viewModel: EditorViewModel,
+    onOpenThermalPrint: (Set<Int>) -> Unit,
     onBack: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -128,7 +137,10 @@ fun EditorScreen(
     val notebookScrollState = rememberScrollState()
 
     var showEditTitleDialog by remember { mutableStateOf(false) }
-    var showExportMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showClearPageDialog by remember { mutableStateOf(false) }
+    var lineNoteTargetIndex by remember { mutableStateOf<Int?>(null) }
+    var restoredScroll by remember { mutableStateOf(false) }
 
     var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
     var notebookPaneOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -136,20 +148,52 @@ fun EditorScreen(
     var notebookCanvasWidthPx by remember { mutableFloatStateOf(0f) }
 
     var padOrigin by remember { mutableStateOf(Offset.Zero) }
-    var padSize by remember { mutableStateOf(IntSize(800, 320)) }
+    var padSize by remember { mutableStateOf(IntSize(800, 280)) }
 
     val flyingWords = remember { mutableStateListOf<FlyingWordState>() }
     val hiddenTokenIds = remember { mutableStateListOf<String>() }
 
+    // Restore last scroll position once notebook finishes loading
+    LaunchedEffect(state.isLoaded, state.initialScrollY) {
+        if (state.isLoaded && !restoredScroll) {
+            restoredScroll = true
+            if (state.initialScrollY > 0) {
+                notebookScrollState.scrollTo(state.initialScrollY)
+            }
+        }
+    }
+
+    // Track scroll changes to persist reading/writing position automatically
+    LaunchedEffect(notebookScrollState) {
+        snapshotFlow { notebookScrollState.value }
+            .distinctUntilChanged()
+            .collectLatest { y ->
+                if (restoredScroll) {
+                    viewModel.onScrollChanged(y)
+                }
+            }
+    }
+
+    // Flush any unsaved state when leaving the editor
+    DisposableEffect(Unit) {
+        onDispose {
+            viewModel.persistNow()
+        }
+    }
+
+    // Word-Lifter flying animation
     LaunchedEffect(viewModel) {
         viewModel.liftEvents.collectLatest { event: LiftWordEvent ->
             val lineHeightPx = with(density) {
-                NotebookLayoutEngine.lineHeightDpForPaper(settings.paperStyle).dp.toPx()
+                NotebookLayoutEngine.lineHeightDpForPaper(
+                    settings.paperStyle,
+                    settings.lineHeightScale
+                ).dp.toPx()
             }
-            val topPaddingPx = with(density) { 18.dp.toPx() }
+            val topPaddingPx = with(density) { 10.dp.toPx() }
             val horizontalPaddingPx = with(density) { 26.dp.toPx() }
             val wordSpacingPx = with(density) { settings.wordSpacingDp.dp.toPx() }
-            val padHeightRef = padSize.height.toFloat().coerceAtLeast(180f)
+            val padHeightRef = padSize.height.toFloat().coerceAtLeast(160f)
 
             val currentTokens = viewModel.uiState.value.tokens
             val layout = NotebookLayoutEngine.layoutTokens(
@@ -166,7 +210,7 @@ fun EditorScreen(
 
             val placedTarget = layout.placedWords.firstOrNull { it.token.id == event.token.id }
             if (placedTarget != null && notebookCanvasWidthPx > 0f) {
-                val targetScroll = (placedTarget.rect.bottom - notebookViewportHeightPx + lineHeightPx * 1.2f)
+                val targetScroll = (placedTarget.rect.bottom - notebookViewportHeightPx + lineHeightPx * 1.3f)
                     .toInt()
                     .coerceAtLeast(0)
                 val needsScroll =
@@ -206,7 +250,7 @@ fun EditorScreen(
                 launch {
                     animState.progress.animateTo(
                         targetValue = 1f,
-                        animationSpec = tween(durationMillis = 360, easing = FastOutSlowInEasing)
+                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
                     )
                     hiddenTokenIds.remove(event.token.id)
                     flyingWords.remove(animState)
@@ -240,22 +284,22 @@ fun EditorScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .clickable { showEditTitleDialog = true }
-                            .padding(horizontal = 6.dp, vertical = 6.dp)
+                            .padding(horizontal = 4.dp, vertical = 6.dp)
                             .testTag("editor_title_button")
                     ) {
                         Text(
                             text = state.title.ifBlank { strings.appName },
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleMedium,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Icon(
                             imageVector = Icons.Rounded.Edit,
                             contentDescription = strings.cdEditTitle,
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(16.dp)
+                            modifier = Modifier.size(14.dp)
                         )
                     }
                 },
@@ -280,27 +324,45 @@ fun EditorScreen(
                             contentDescription = strings.editorRedo
                         )
                     }
+                    IconButton(
+                        onClick = {
+                            viewModel.persistNow()
+                            onOpenThermalPrint(state.selectedLineIndices)
+                        },
+                        modifier = Modifier.testTag("thermal_print_top_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Print,
+                            contentDescription = strings.editorThermalPrint
+                        )
+                    }
                     Box {
                         IconButton(
-                            onClick = { showExportMenu = true },
-                            modifier = Modifier.testTag("export_button")
+                            onClick = { showOverflowMenu = true },
+                            modifier = Modifier.testTag("editor_more_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Rounded.Share,
-                                contentDescription = strings.editorExport
+                                imageVector = Icons.Rounded.MoreVert,
+                                contentDescription = strings.cdMoreOptions
                             )
                         }
                         DropdownMenu(
-                            expanded = showExportMenu,
-                            onDismissRequest = { showExportMenu = false }
+                            expanded = showOverflowMenu,
+                            onDismissRequest = { showOverflowMenu = false }
                         ) {
                             DropdownMenuItem(
-                                text = { Text(strings.exportPng) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.Image, contentDescription = null)
-                                },
+                                text = { Text(strings.editorSelectLinesMode) },
+                                leadingIcon = { Icon(Icons.Rounded.Checklist, null) },
                                 onClick = {
-                                    showExportMenu = false
+                                    showOverflowMenu = false
+                                    viewModel.toggleSelectLinesMode()
+                                }
+                            )
+                            DropdownMenuItem(
+                                text = { Text(strings.exportPng) },
+                                leadingIcon = { Icon(Icons.Rounded.Image, null) },
+                                onClick = {
+                                    showOverflowMenu = false
                                     val snapshot = viewModel.buildCurrentNotebookSnapshot()
                                     coroutineScope.launch {
                                         NotebookExporter.exportAndShare(
@@ -314,11 +376,9 @@ fun EditorScreen(
                             )
                             DropdownMenuItem(
                                 text = { Text(strings.exportPdf) },
-                                leadingIcon = {
-                                    Icon(Icons.Rounded.PictureAsPdf, contentDescription = null)
-                                },
+                                leadingIcon = { Icon(Icons.Rounded.PictureAsPdf, null) },
                                 onClick = {
-                                    showExportMenu = false
+                                    showOverflowMenu = false
                                     val snapshot = viewModel.buildCurrentNotebookSnapshot()
                                     coroutineScope.launch {
                                         NotebookExporter.exportAndShare(
@@ -330,13 +390,31 @@ fun EditorScreen(
                                     }
                                 }
                             )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = strings.editorClearPage,
+                                        color = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        Icons.Rounded.DeleteSweep,
+                                        null,
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showClearPageDialog = true
+                                }
+                            )
                         }
                     }
                 }
             )
         }
     ) { innerPadding ->
-        // Keep pixel-based overlay in absolute LTR coordinates for accurate flying word animation
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
             Box(
                 modifier = Modifier
@@ -348,11 +426,11 @@ fun EditorScreen(
                     }
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
-                    // Top 70% Ruled Notebook Canvas + Quick Line/Space controls
+                    // Top 70% Ruled Financial Notebook
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.67f)
+                            .weight(0.70f)
                             .onGloballyPositioned { coords ->
                                 notebookPaneOrigin = coords.positionInRoot()
                                 notebookViewportHeightPx = coords.size.height.toFloat()
@@ -360,16 +438,22 @@ fun EditorScreen(
                     ) {
                         NotebookPaperCanvas(
                             tokens = state.tokens,
+                            lineNotes = state.lineNotes,
                             direction = state.direction,
                             paperStyle = settings.paperStyle,
                             wordSpacingDp = settings.wordSpacingDp,
                             liftedWordScale = settings.liftedWordScale,
-                            padReferenceHeightPx = padSize.height.toFloat().coerceAtLeast(180f),
+                            lineHeightScale = settings.lineHeightScale,
+                            padReferenceHeightPx = padSize.height.toFloat().coerceAtLeast(160f),
                             selectedTokenId = state.selectedTokenId,
+                            isSelectLinesMode = state.isSelectLinesMode,
+                            selectedLineIndices = state.selectedLineIndices,
                             hiddenTokenIds = hiddenTokenIds.toSet(),
                             scrollState = notebookScrollState,
                             onCanvasWidthMeasured = { notebookCanvasWidthPx = it },
                             onWordTapped = { tokenId -> viewModel.selectToken(tokenId) },
+                            onLineToggleSelect = { lineIdx -> viewModel.toggleLineSelection(lineIdx) },
+                            onOpenLineNote = { lineIdx -> lineNoteTargetIndex = lineIdx },
                             onEditSelectedWord = {
                                 viewModel.editSelectedWord(
                                     padWidthPx = padSize.width.toFloat(),
@@ -379,11 +463,11 @@ fun EditorScreen(
                             onDeleteSelectedWord = { viewModel.deleteSelectedWord() }
                         )
 
-                        // Place direction toggle opposite the writing margin (TopLeft for RTL, TopRight for LTR)
+                        // Minimal direction badge opposite the writing margin
                         Surface(
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f),
-                            tonalElevation = 2.dp,
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.88f),
+                            tonalElevation = 1.dp,
                             shadowElevation = 2.dp,
                             modifier = Modifier
                                 .align(
@@ -393,82 +477,127 @@ fun EditorScreen(
                                         AbsoluteAlignment.TopRight
                                     }
                                 )
-                                .padding(10.dp)
+                                .padding(6.dp)
                                 .minimumInteractiveComponentSize()
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(10.dp))
                                 .clickable { viewModel.toggleDirection() }
                                 .testTag("editor_direction_toggle")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.SwapHoriz,
                                     contentDescription = strings.cdSwitchDirection,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(16.dp)
+                                    modifier = Modifier.size(14.dp)
                                 )
-                                Spacer(modifier = Modifier.width(4.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
                                 Text(
                                     text = if (state.direction == WritingDirection.RTL) {
                                         strings.directionBadgeRtl
                                     } else {
                                         strings.directionBadgeLtr
                                     },
-                                    style = MaterialTheme.typography.labelMedium,
+                                    style = MaterialTheme.typography.labelSmall,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
 
-                        // Quick Action Buttons: New Line (Enter) and Extra Space
-                        Row(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            modifier = Modifier
-                                .align(
-                                    if (state.direction == WritingDirection.RTL) {
-                                        AbsoluteAlignment.BottomLeft
-                                    } else {
-                                        AbsoluteAlignment.BottomRight
+                        // Compact line selection action bar when active
+                        if (state.isSelectLinesMode) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primaryContainer,
+                                shadowElevation = 4.dp,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .padding(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                ) {
+                                    Text(
+                                        text = strings.editorSelectedLinesCount(state.selectedLineIndices.size),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer
+                                    )
+                                    TextButton(
+                                        onClick = { viewModel.clearLineSelection() },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Text(strings.cancel)
                                     }
+                                    Button(
+                                        onClick = {
+                                            viewModel.persistNow()
+                                            onOpenThermalPrint(state.selectedLineIndices)
+                                        },
+                                        enabled = state.selectedLineIndices.isNotEmpty(),
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Icon(Icons.Rounded.Print, null, Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(strings.editorThermalPrint)
+                                    }
+                                }
+                            }
+                        } else {
+                            // Subtle quick actions: Space & New Line
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                modifier = Modifier
+                                    .align(
+                                        if (state.direction == WritingDirection.RTL) {
+                                            AbsoluteAlignment.BottomLeft
+                                        } else {
+                                            AbsoluteAlignment.BottomRight
+                                        }
+                                    )
+                                    .padding(6.dp)
+                            ) {
+                                QuickNotebookActionPill(
+                                    icon = Icons.Rounded.SpaceBar,
+                                    label = strings.editorExtraSpace,
+                                    onClick = { viewModel.insertExtraSpace() },
+                                    testTag = "extra_space_button"
                                 )
-                                .padding(10.dp)
-                        ) {
-                            QuickNotebookActionPill(
-                                icon = Icons.Rounded.SpaceBar,
-                                label = strings.editorExtraSpace,
-                                onClick = { viewModel.insertExtraSpace() },
-                                testTag = "extra_space_button"
-                            )
-                            QuickNotebookActionPill(
-                                icon = Icons.AutoMirrored.Rounded.KeyboardReturn,
-                                label = strings.editorNewLine,
-                                onClick = { viewModel.insertNewLine() },
-                                testTag = "new_line_button"
-                            )
+                                QuickNotebookActionPill(
+                                    icon = Icons.AutoMirrored.Rounded.KeyboardReturn,
+                                    label = strings.editorNewLine,
+                                    onClick = { viewModel.insertNewLine() },
+                                    testTag = "new_line_button"
+                                )
+                            }
                         }
                     }
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
 
-                    // Middle Drawing Toolbar
-                    DrawingToolbar(
+                    // Compact Drawing Toolbar (Pen/Eraser, Colors, Thicknesses, Clear Pad, Lift Now)
+                    CompactDrawingToolbar(
+                        activeTool = state.activeTool,
                         activeColor = state.activeInkColor,
                         activeThickness = state.activeThickness,
                         paperStyle = settings.paperStyle,
                         hasPadStrokes = state.padStrokes.isNotEmpty(),
+                        onSelectTool = { viewModel.selectTool(it) },
                         onSelectColor = { viewModel.selectInkColor(it) },
                         onSelectThickness = { viewModel.selectThickness(it) },
                         onClearPad = { viewModel.clearPad() },
                         onLiftNow = { viewModel.triggerLiftNow() }
                     )
 
-                    // Bottom 30% Magnified Writing Pad
+                    // Bottom 30% Spacious Magnified Writing Pad
                     WritingPadCanvas(
                         strokes = state.padStrokes,
                         direction = state.direction,
                         paperStyle = settings.paperStyle,
+                        activeTool = state.activeTool,
                         liftProgress = state.liftProgress,
                         isCountingDown = state.isCountingDown,
                         onPadSizeChanged = {
@@ -480,7 +609,7 @@ fun EditorScreen(
                         onStrokeEnd = { viewModel.onPadStrokeEnd(settings.autoLiftDelaySec) },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(0.33f)
+                            .weight(0.30f)
                             .onGloballyPositioned { coords ->
                                 padOrigin = coords.positionInRoot()
                             }
@@ -553,6 +682,76 @@ fun EditorScreen(
             }
         )
     }
+
+    if (showClearPageDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearPageDialog = false },
+            title = { Text(strings.editorClearPageConfirmTitle) },
+            text = { Text(strings.editorClearPageConfirmBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearPageDialog = false
+                        viewModel.clearPage()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    )
+                ) {
+                    Text(strings.editorClearPage)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearPageDialog = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
+    lineNoteTargetIndex?.let { lineIdx ->
+        var noteText by remember(lineIdx, state.lineNotes) {
+            mutableStateOf(state.lineNotes[lineIdx].orEmpty())
+        }
+        AlertDialog(
+            onDismissRequest = { lineNoteTargetIndex = null },
+            title = { Text(strings.editorLineNoteDialogTitle(lineIdx + 1)) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = noteText,
+                        onValueChange = { noteText = it },
+                        placeholder = { Text(strings.editorLineNoteHint) },
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("line_note_input")
+                    )
+                    Text(
+                        text = strings.editorLineNoteDisclaimer,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.saveLineNote(lineIdx, noteText)
+                        lineNoteTargetIndex = null
+                    }
+                ) {
+                    Text(strings.save)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { lineNoteTargetIndex = null }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
 }
 
 @Composable
@@ -563,30 +762,30 @@ private fun QuickNotebookActionPill(
     testTag: String
 ) {
     Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.94f),
-        shadowElevation = 3.dp,
-        tonalElevation = 2.dp,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
+        shadowElevation = 2.dp,
+        tonalElevation = 1.dp,
         modifier = Modifier
             .minimumInteractiveComponentSize()
-            .clip(RoundedCornerShape(14.dp))
+            .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp)
+                modifier = Modifier.size(16.dp)
             )
-            Spacer(modifier = Modifier.width(6.dp))
+            Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelMedium,
+                style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurface
             )
         }
@@ -594,11 +793,13 @@ private fun QuickNotebookActionPill(
 }
 
 @Composable
-private fun DrawingToolbar(
+private fun CompactDrawingToolbar(
+    activeTool: DrawingTool,
     activeColor: InkColor,
     activeThickness: StrokeThickness,
     paperStyle: PaperStyle,
     hasPadStrokes: Boolean,
+    onSelectTool: (DrawingTool) -> Unit,
     onSelectColor: (InkColor) -> Unit,
     onSelectThickness: (StrokeThickness) -> Unit,
     onClearPad: () -> Unit,
@@ -613,14 +814,57 @@ private fun DrawingToolbar(
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 2.dp)
+                .padding(horizontal = 4.dp, vertical = 2.dp)
         ) {
-            val isWide = maxWidth >= 520.dp
+            val isWide = maxWidth >= 560.dp
 
-            val colorSwatches: @Composable () -> Unit = {
+            val toolControls: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Pen / Eraser toggle (48.dp touch targets!)
+                    IconButton(
+                        onClick = { onSelectTool(DrawingTool.PEN) },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (activeTool == DrawingTool.PEN) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else Color.Transparent
+                            )
+                            .testTag("tool_pen_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = strings.editorPenTool,
+                            tint = if (activeTool == DrawingTool.PEN) {
+                                MaterialTheme.colorScheme.primary
+                            } else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = { onSelectTool(DrawingTool.ERASER) },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (activeTool == DrawingTool.ERASER) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else Color.Transparent
+                            )
+                            .testTag("tool_eraser_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.AutoFixNormal,
+                            contentDescription = strings.editorEraserTool,
+                            tint = if (activeTool == DrawingTool.ERASER) {
+                                MaterialTheme.colorScheme.error
+                            } else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+
+                    // 4 compact ink colors
                     InkColor.entries.forEach { ink ->
-                        val isSelected = ink == activeColor
+                        val isSelected = ink == activeColor && activeTool == DrawingTool.PEN
                         val swatchColor = ink.colorForPaper(paperStyle)
                         Box(
                             contentAlignment = Alignment.Center,
@@ -633,16 +877,14 @@ private fun DrawingToolbar(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(if (isSelected) 28.dp else 22.dp)
+                                    .size(if (isSelected) 24.dp else 18.dp)
                                     .clip(CircleShape)
                                     .background(swatchColor)
                                     .border(
-                                        width = if (isSelected) 2.5.dp else 1.dp,
+                                        width = if (isSelected) 2.dp else 1.dp,
                                         color = if (isSelected) {
                                             MaterialTheme.colorScheme.secondary
-                                        } else {
-                                            MaterialTheme.colorScheme.outline
-                                        },
+                                        } else MaterialTheme.colorScheme.outline,
                                         shape = CircleShape
                                     )
                             ) {
@@ -652,26 +894,21 @@ private fun DrawingToolbar(
                                         contentDescription = ink.displayName,
                                         tint = if (paperStyle == PaperStyle.DARK_PAPER && ink == InkColor.BLACK) {
                                             Color(0xFF171C26)
-                                        } else {
-                                            Color.White
-                                        },
-                                        modifier = Modifier.size(14.dp)
+                                        } else Color.White,
+                                        modifier = Modifier.size(12.dp)
                                     )
                                 }
                             }
                         }
                     }
-                }
-            }
 
-            val thicknessPicker: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // 3 compact thickness dots
                     StrokeThickness.entries.forEach { thickness ->
                         val isSelected = thickness == activeThickness
                         val dotSize = when (thickness) {
-                            StrokeThickness.THIN -> 6.dp
-                            StrokeThickness.MEDIUM -> 10.dp
-                            StrokeThickness.THICK -> 15.dp
+                            StrokeThickness.THIN -> 5.dp
+                            StrokeThickness.MEDIUM -> 9.dp
+                            StrokeThickness.THICK -> 13.dp
                         }
                         Box(
                             contentAlignment = Alignment.Center,
@@ -684,14 +921,11 @@ private fun DrawingToolbar(
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(30.dp)
+                                    .size(26.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        if (isSelected) {
-                                            MaterialTheme.colorScheme.primaryContainer
-                                        } else {
-                                            Color.Transparent
-                                        }
+                                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                        else Color.Transparent
                                     )
                             ) {
                                 Box(
@@ -699,11 +933,8 @@ private fun DrawingToolbar(
                                         .size(dotSize)
                                         .clip(CircleShape)
                                         .background(
-                                            if (isSelected) {
-                                                MaterialTheme.colorScheme.primary
-                                            } else {
-                                                MaterialTheme.colorScheme.onSurfaceVariant
-                                            }
+                                            if (isSelected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.onSurfaceVariant
                                         )
                                 )
                             }
@@ -712,10 +943,10 @@ private fun DrawingToolbar(
                 }
             }
 
-            val actionButtons: @Composable () -> Unit = {
+            val liftActions: @Composable () -> Unit = {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
                     IconButton(
                         onClick = onClearPad,
@@ -724,15 +955,15 @@ private fun DrawingToolbar(
                     ) {
                         Icon(
                             imageVector = Icons.Rounded.Backspace,
-                            contentDescription = strings.editorClearPad
+                            contentDescription = strings.editorClearPad,
+                            modifier = Modifier.size(18.dp)
                         )
                     }
-
                     Button(
                         onClick = onLiftNow,
                         enabled = hasPadStrokes,
-                        shape = RoundedCornerShape(14.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary
@@ -741,12 +972,8 @@ private fun DrawingToolbar(
                             .height(48.dp)
                             .testTag("lift_now_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(3.dp))
                         Text(
                             text = strings.editorLiftNow,
                             style = MaterialTheme.typography.labelMedium,
@@ -762,49 +989,29 @@ private fun DrawingToolbar(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    colorSwatches()
-                    thicknessPicker()
-                    actionButtons()
+                    toolControls()
+                    liftActions()
                 }
             } else {
-                Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
-                            .fillMaxWidth()
+                            .weight(1f)
                             .horizontalScroll(rememberScrollState())
                     ) {
-                        colorSwatches()
-                        Box(
-                            modifier = Modifier
-                                .padding(horizontal = 2.dp)
-                                .width(1.dp)
-                                .height(22.dp)
-                                .background(MaterialTheme.colorScheme.outlineVariant)
-                        )
-                        thicknessPicker()
+                        toolControls()
                     }
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                    Box(
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 4.dp, vertical = 2.dp)
-                    ) {
-                        Text(
-                            text = strings.editorClearPad.takeIf { hasPadStrokes }
-                                ?: if (strings.editorLiftNow == "رفع الآن") "اختر اللون والسمك" else "Ink & stroke",
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(end = 8.dp)
-                        )
-                        actionButtons()
-                    }
+                            .padding(horizontal = 2.dp)
+                            .width(1.dp)
+                            .height(26.dp)
+                            .background(MaterialTheme.colorScheme.outlineVariant)
+                    )
+                    liftActions()
                 }
             }
         }

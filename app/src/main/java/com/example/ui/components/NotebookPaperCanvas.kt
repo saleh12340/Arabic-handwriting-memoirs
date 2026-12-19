@@ -27,11 +27,15 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Tag
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -68,28 +72,34 @@ import kotlin.math.roundToInt
 @Composable
 fun NotebookPaperCanvas(
     tokens: List<LiftedToken>,
+    lineNotes: Map<Int, String>,
     direction: WritingDirection,
     paperStyle: PaperStyle,
     wordSpacingDp: Float,
     liftedWordScale: Float,
+    lineHeightScale: Float,
     padReferenceHeightPx: Float,
     selectedTokenId: String?,
+    isSelectLinesMode: Boolean,
+    selectedLineIndices: Set<Int>,
     hiddenTokenIds: Set<String>,
     scrollState: ScrollState,
     onCanvasWidthMeasured: (Float) -> Unit,
     onWordTapped: (String?) -> Unit,
+    onLineToggleSelect: (Int) -> Unit,
+    onOpenLineNote: (Int) -> Unit,
     onEditSelectedWord: () -> Unit,
     onDeleteSelectedWord: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
     val density = LocalDensity.current
-    val lineHeightDp = NotebookLayoutEngine.lineHeightDpForPaper(paperStyle)
+    val lineHeightDp = NotebookLayoutEngine.lineHeightDpForPaper(paperStyle, lineHeightScale)
     val lineHeightPx = with(density) { lineHeightDp.dp.toPx() }
-    val topPaddingPx = with(density) { 18.dp.toPx() }
+    val topPaddingPx = with(density) { 10.dp.toPx() }
     val horizontalPaddingPx = with(density) { 26.dp.toPx() }
     val wordSpacingPx = with(density) { wordSpacingDp.dp.toPx() }
-    val tapSlopPx = with(density) { 10.dp.toPx() }
+    val tapSlopPx = with(density) { 8.dp.toPx() }
 
     val infiniteTransition = rememberInfiniteTransition(label = "cursorPulse")
     val cursorAlpha by infiniteTransition.animateFloat(
@@ -103,13 +113,13 @@ fun NotebookPaperCanvas(
     )
 
     val selectionColor = MaterialTheme.colorScheme.secondary
+    val lineHighlightColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
     val cursorColor = if (paperStyle == PaperStyle.DARK_PAPER) {
         Color(0xFFE4B45C)
     } else {
         MaterialTheme.colorScheme.primary
     }
 
-    // Force LTR coordinate space inside pixel-positioned Canvas/overlay so IntOffset matches Canvas X
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         BoxWithConstraints(
             modifier = modifier
@@ -133,8 +143,9 @@ fun NotebookPaperCanvas(
             )
 
             val minLinesForViewport = (viewportHeightPx / lineHeightPx).toInt() + 2
-            val totalLines = maxOf(layout.totalLines + 3, minLinesForViewport)
+            val totalLines = maxOf(layout.totalLines + 4, minLinesForViewport)
             val totalCanvasHeightDp = with(density) { (topPaddingPx + totalLines * lineHeightPx).toDp() }
+            val nonEmptyLines = layout.placedWords.map { it.lineIndex }.distinct().sorted()
 
             val selectedPlaced = layout.placedWords.firstOrNull { it.token.id == selectedTokenId }
 
@@ -147,8 +158,15 @@ fun NotebookPaperCanvas(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(totalCanvasHeightDp)
-                        .pointerInput(layout.placedWords, selectedTokenId) {
+                        .pointerInput(layout.placedWords, selectedTokenId, isSelectLinesMode) {
                             detectTapGestures { tapOffset ->
+                                if (isSelectLinesMode) {
+                                    val tappedLine = ((tapOffset.y - topPaddingPx) / lineHeightPx).toInt()
+                                    if (tappedLine in nonEmptyLines) {
+                                        onLineToggleSelect(tappedLine)
+                                    }
+                                    return@detectTapGestures
+                                }
                                 val hit = layout.placedWords.lastOrNull { placed ->
                                     val expanded = Rect(
                                         left = placed.rect.left - tapSlopPx,
@@ -172,32 +190,46 @@ fun NotebookPaperCanvas(
                         horizontalPaddingPx = horizontalPaddingPx
                     )
 
-                    val cursor = layout.cursorAnchor
-                    drawLine(
-                        color = cursorColor.copy(alpha = cursorAlpha),
-                        start = Offset(cursor.x, cursor.topY),
-                        end = Offset(cursor.x, cursor.bottomY),
-                        strokeWidth = 2.5.dp.toPx()
-                    )
+                    // Highlight selected lines for thermal printing
+                    for (lineIdx in selectedLineIndices) {
+                        val lineTop = topPaddingPx + lineIdx * lineHeightPx
+                        drawRect(
+                            color = lineHighlightColor,
+                            topLeft = Offset(0f, lineTop),
+                            size = Size(size.width, lineHeightPx)
+                        )
+                    }
 
+                    // Active insertion cursor
+                    if (!isSelectLinesMode) {
+                        val cursor = layout.cursorAnchor
+                        drawLine(
+                            color = cursorColor.copy(alpha = cursorAlpha),
+                            start = Offset(cursor.x, cursor.topY),
+                            end = Offset(cursor.x, cursor.bottomY),
+                            strokeWidth = 2.2.dp.toPx()
+                        )
+                    }
+
+                    // Draw lifted vector words
                     for (placed in layout.placedWords) {
                         if (placed.token.id in hiddenTokenIds) continue
                         val isSelected = placed.token.id == selectedTokenId
 
                         if (isSelected) {
-                            val pad = 6.dp.toPx()
+                            val pad = 4.dp.toPx()
                             drawRoundRect(
                                 color = selectionColor.copy(alpha = 0.14f),
                                 topLeft = Offset(placed.rect.left - pad, placed.rect.top - pad),
                                 size = Size(placed.rect.width + pad * 2, placed.rect.height + pad * 2),
-                                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx())
+                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx())
                             )
                             drawRoundRect(
                                 color = selectionColor,
                                 topLeft = Offset(placed.rect.left - pad, placed.rect.top - pad),
                                 size = Size(placed.rect.width + pad * 2, placed.rect.height + pad * 2),
-                                cornerRadius = CornerRadius(10.dp.toPx(), 10.dp.toPx()),
-                                style = Stroke(width = 1.8.dp.toPx())
+                                cornerRadius = CornerRadius(8.dp.toPx(), 8.dp.toPx()),
+                                style = Stroke(width = 1.6.dp.toPx())
                             )
                         }
 
@@ -220,90 +252,163 @@ fun NotebookPaperCanvas(
                     }
                 }
 
+                // Compact margin indicators for non-empty lines (line checkbox in select mode, or searchable-note tag dot)
+                for (lineIdx in nonEmptyLines) {
+                    val lineCenterY = topPaddingPx + lineIdx * lineHeightPx + lineHeightPx * 0.48f
+                    val badgeX = if (direction == WritingDirection.RTL) {
+                        viewportWidthPx - with(density) { 21.dp.toPx() }
+                    } else {
+                        with(density) { 3.dp.toPx() }
+                    }
+                    val hasNote = !lineNotes[lineIdx].isNullOrBlank()
+                    val isLineSelected = lineIdx in selectedLineIndices
+
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .offset {
+                                IntOffset(
+                                    badgeX.roundToInt(),
+                                    (lineCenterY - with(density) { 12.dp.toPx() }).roundToInt()
+                                )
+                            }
+                            .size(24.dp)
+                            .clip(CircleShape)
+                            .clickable {
+                                if (isSelectLinesMode) {
+                                    onLineToggleSelect(lineIdx)
+                                } else {
+                                    onOpenLineNote(lineIdx)
+                                }
+                            }
+                    ) {
+                        if (isSelectLinesMode) {
+                            Icon(
+                                imageVector = if (isLineSelected) {
+                                    Icons.Rounded.CheckCircle
+                                } else {
+                                    Icons.Rounded.RadioButtonUnchecked
+                                },
+                                contentDescription = "Select line ${lineIdx + 1}",
+                                tint = if (isLineSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline
+                                },
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else if (hasNote) {
+                            Box(
+                                modifier = Modifier
+                                    .size(7.dp)
+                                    .clip(CircleShape)
+                                    .background(MaterialTheme.colorScheme.secondary)
+                            )
+                        } else {
+                            Text(
+                                text = "${lineIdx + 1}",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.45f)
+                            )
+                        }
+                    }
+                }
+
                 // Floating mini-menu anchored near the selected word
                 AnimatedVisibility(
-                    visible = selectedPlaced != null,
+                    visible = selectedPlaced != null && !isSelectLinesMode,
                     enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.9f, animationSpec = tween(150)),
                     exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)),
                     modifier = Modifier.offset {
                         if (selectedPlaced == null) {
                             IntOffset.Zero
                         } else {
-                            val menuWidthPx = with(density) { 236.dp.roundToPx() }
-                            val menuHeightPx = with(density) { 52.dp.roundToPx() }
-                            val gapPx = with(density) { 10.dp.roundToPx() }
+                            val menuWidthPx = with(density) { 276.dp.roundToPx() }
+                            val menuHeightPx = with(density) { 48.dp.roundToPx() }
+                            val gapPx = with(density) { 8.dp.roundToPx() }
                             val rawX = (selectedPlaced.rect.center.x - menuWidthPx / 2f).roundToInt()
                             val clampedX = rawX.coerceIn(
-                                with(density) { 8.dp.roundToPx() },
-                                (viewportWidthPx.roundToInt() - menuWidthPx - with(density) { 8.dp.roundToPx() })
-                                    .coerceAtLeast(8)
+                                with(density) { 6.dp.roundToPx() },
+                                (viewportWidthPx.roundToInt() - menuWidthPx - with(density) { 6.dp.roundToPx() })
+                                    .coerceAtLeast(6)
                             )
                             val aboveY = selectedPlaced.rect.top.roundToInt() - menuHeightPx - gapPx
                             val belowY = selectedPlaced.rect.bottom.roundToInt() + gapPx
-                            val minVisibleY = scrollState.value + with(density) { 8.dp.roundToPx() }
+                            val minVisibleY = scrollState.value + with(density) { 6.dp.roundToPx() }
                             val chosenY = if (aboveY >= minVisibleY) aboveY else belowY
                             IntOffset(clampedX, chosenY)
                         }
                     }
                 ) {
                     Surface(
-                        shape = RoundedCornerShape(16.dp),
+                        shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceContainerHigh,
                         shadowElevation = 8.dp,
                         tonalElevation = 4.dp
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable(onClick = onEditSelectedWord)
                                     .height(48.dp)
-                                    .padding(horizontal = 10.dp)
+                                    .padding(horizontal = 8.dp)
                                     .testTag("edit_word_action")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.Edit,
                                     contentDescription = strings.editorEditWord,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
-                                Spacer(modifier = Modifier.width(6.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = strings.editorEditWord,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = MaterialTheme.colorScheme.onSurface
+                                    style = MaterialTheme.typography.labelMedium
                                 )
                             }
-                            Box(
-                                modifier = Modifier
-                                    .width(1.dp)
-                                    .height(24.dp)
-                                    .background(MaterialTheme.colorScheme.outlineVariant)
-                            )
+                            if (selectedPlaced != null) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { onOpenLineNote(selectedPlaced.lineIndex) }
+                                        .height(48.dp)
+                                        .padding(horizontal = 8.dp)
+                                        .testTag("line_note_action")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Tag,
+                                        contentDescription = strings.editorLineNote,
+                                        tint = MaterialTheme.colorScheme.secondary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .clip(RoundedCornerShape(10.dp))
                                     .clickable(onClick = onDeleteSelectedWord)
                                     .height(48.dp)
-                                    .padding(horizontal = 10.dp)
+                                    .padding(horizontal = 8.dp)
                                     .testTag("delete_word_action")
                             ) {
                                 Icon(
                                     imageVector = Icons.Rounded.DeleteOutline,
                                     contentDescription = strings.editorDeleteWord,
                                     tint = MaterialTheme.colorScheme.error,
-                                    modifier = Modifier.size(18.dp)
+                                    modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
                                     text = strings.delete,
-                                    style = MaterialTheme.typography.labelLarge,
+                                    style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.error
                                 )
                             }

@@ -116,7 +116,7 @@ class WordLifterEngineTest {
             liftedWordScale = 1.0f,
             padReferenceHeightPx = 200f
         )
-        val baselineY = 20f + 100f * 0.84f
+        val baselineY = 20f + 100f * 0.80f
         val placed = layout.placedWords.single()
         assertTrue(placed.rect.top < baselineY)
         assertTrue(placed.rect.bottom > baselineY)

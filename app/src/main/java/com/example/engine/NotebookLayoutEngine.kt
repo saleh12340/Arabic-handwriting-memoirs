@@ -24,17 +24,36 @@ data class CursorAnchor(
 data class NotebookLayoutResult(
     val placedWords: List<PlacedWord>,
     val totalLines: Int,
-    val cursorAnchor: CursorAnchor
+    val cursorAnchor: CursorAnchor,
+    val linesPerPage: Int,
+    val totalPages: Int
 )
 
 object NotebookLayoutEngine {
 
-    fun lineHeightDpForPaper(paperStyle: PaperStyle): Float = when (paperStyle) {
-        PaperStyle.STANDARD_RULED -> 54f
-        PaperStyle.NARROW_RULED -> 40f
-        PaperStyle.GRID -> 48f
-        PaperStyle.BLANK_WHITE -> 52f
-        PaperStyle.DARK_PAPER -> 52f
+    const val DEFAULT_LINES_PER_PAGE = 22
+
+    fun baseLineHeightDpForPaper(paperStyle: PaperStyle): Float = when (paperStyle) {
+        PaperStyle.STANDARD_RULED -> 44f
+        PaperStyle.NARROW_RULED -> 36f
+        PaperStyle.GRID -> 40f
+        PaperStyle.BLANK_WHITE -> 42f
+        PaperStyle.DARK_PAPER -> 42f
+    }
+
+    fun lineHeightDpForPaper(paperStyle: PaperStyle, lineHeightScale: Float = 0.85f): Float {
+        return (baseLineHeightDpForPaper(paperStyle) * lineHeightScale.coerceIn(0.65f, 1.35f))
+            .coerceIn(28f, 64f)
+    }
+
+    fun pageIndexForLine(lineIndex: Int, linesPerPage: Int = DEFAULT_LINES_PER_PAGE): Int {
+        return (lineIndex.coerceAtLeast(0)) / linesPerPage.coerceAtLeast(1)
+    }
+
+    fun lineRangeForPage(pageIndex: Int, linesPerPage: Int = DEFAULT_LINES_PER_PAGE): IntRange {
+        val safePage = pageIndex.coerceAtLeast(0)
+        val start = safePage * linesPerPage
+        return start until (start + linesPerPage)
     }
 
     fun layoutTokens(
@@ -46,19 +65,22 @@ object NotebookLayoutEngine {
         horizontalPaddingPx: Float,
         wordSpacingPx: Float,
         liftedWordScale: Float,
-        padReferenceHeightPx: Float
+        padReferenceHeightPx: Float,
+        linesPerPage: Int = DEFAULT_LINES_PER_PAGE
     ): NotebookLayoutResult {
         if (canvasWidthPx <= 0f || lineHeightPx <= 0f) {
             return NotebookLayoutResult(
                 placedWords = emptyList(),
                 totalLines = 1,
-                cursorAnchor = CursorAnchor(0, horizontalPaddingPx, topPaddingPx, topPaddingPx + lineHeightPx)
+                cursorAnchor = CursorAnchor(0, horizontalPaddingPx, topPaddingPx, topPaddingPx + lineHeightPx),
+                linesPerPage = linesPerPage,
+                totalPages = 1
             )
         }
 
-        val maxLineWidth = (canvasWidthPx - horizontalPaddingPx * 2f).coerceAtLeast(48f)
-        val targetWordHeight = lineHeightPx * 0.66f * liftedWordScale.coerceIn(0.6f, 1.5f)
-        val minEffectiveHeight = (padReferenceHeightPx * 0.16f).coerceAtLeast(24f)
+        val maxLineWidth = (canvasWidthPx - horizontalPaddingPx * 2f).coerceAtLeast(40f)
+        val targetWordHeight = lineHeightPx * 0.64f * liftedWordScale.coerceIn(0.55f, 1.4f)
+        val minEffectiveHeight = (padReferenceHeightPx * 0.14f).coerceAtLeast(20f)
 
         val placed = mutableListOf<PlacedWord>()
         var lineIndex = 0
@@ -77,7 +99,7 @@ object NotebookLayoutEngine {
                 }
 
                 WordTokenType.SPACE -> {
-                    val spaceWidth = wordSpacingPx * 1.85f
+                    val spaceWidth = wordSpacingPx * 1.7f
                     if (direction == WritingDirection.LTR) {
                         if (cursorX > horizontalPaddingPx && cursorX + spaceWidth > canvasWidthPx - horizontalPaddingPx) {
                             lineIndex++
@@ -96,8 +118,8 @@ object NotebookLayoutEngine {
                 }
 
                 WordTokenType.WORD -> {
-                    val tokenW = token.width.coerceAtLeast(12f)
-                    val tokenH = token.height.coerceAtLeast(12f)
+                    val tokenW = token.width.coerceAtLeast(10f)
+                    val tokenH = token.height.coerceAtLeast(10f)
                     val effectiveH = tokenH.coerceAtLeast(minEffectiveHeight)
                     var scale = targetWordHeight / effectiveH
                     if (tokenW * scale > maxLineWidth) {
@@ -124,7 +146,7 @@ object NotebookLayoutEngine {
                     }
 
                     val lineTop = topPaddingPx + lineIndex * lineHeightPx
-                    val baselineY = lineTop + lineHeightPx * 0.84f
+                    val baselineY = lineTop + lineHeightPx * 0.80f
                     val ratio = token.baselineRatio.coerceIn(0.45f, 1.0f)
                     val rawTop = baselineY - scaledH * ratio
                     val wordTop = rawTop.coerceAtLeast(lineTop + lineHeightPx * 0.02f)
@@ -147,54 +169,45 @@ object NotebookLayoutEngine {
             }
         }
 
+        val totalLines = (lineIndex + 1).coerceAtLeast(1)
+        val totalPages = ((totalLines - 1) / linesPerPage + 1).coerceAtLeast(1)
         val cursorLineTop = topPaddingPx + lineIndex * lineHeightPx
         val cursorAnchor = CursorAnchor(
             lineIndex = lineIndex,
             x = cursorX.coerceIn(horizontalPaddingPx, canvasWidthPx - horizontalPaddingPx),
-            topY = cursorLineTop + lineHeightPx * 0.22f,
-            bottomY = cursorLineTop + lineHeightPx * 0.82f
+            topY = cursorLineTop + lineHeightPx * 0.18f,
+            bottomY = cursorLineTop + lineHeightPx * 0.80f
         )
 
         return NotebookLayoutResult(
             placedWords = placed,
-            totalLines = (lineIndex + 1).coerceAtLeast(1),
-            cursorAnchor = cursorAnchor
+            totalLines = totalLines,
+            cursorAnchor = cursorAnchor,
+            linesPerPage = linesPerPage,
+            totalPages = totalPages
         )
     }
 
-    fun predictTargetRectForNextWord(
-        existingTokens: List<LiftedToken>,
-        candidateToken: LiftedToken,
-        insertAtIndex: Int?,
-        direction: WritingDirection,
-        canvasWidthPx: Float,
-        lineHeightPx: Float,
-        topPaddingPx: Float,
-        horizontalPaddingPx: Float,
-        wordSpacingPx: Float,
-        liftedWordScale: Float,
-        padReferenceHeightPx: Float
-    ): PlacedWord? {
-        val augmented = existingTokens.toMutableList()
-        val targetIndex = if (insertAtIndex != null && insertAtIndex in 0..augmented.size) {
-            augmented.add(insertAtIndex, candidateToken)
-            insertAtIndex
-        } else {
-            augmented.add(candidateToken)
-            augmented.lastIndex
-        }
+    /**
+     * Extracts token slices grouped by logical visual line index for selective thermal printing.
+     */
+    fun extractTokensForLines(
+        layout: NotebookLayoutResult,
+        selectedLineIndices: Set<Int>
+    ): List<LiftedToken> {
+        if (selectedLineIndices.isEmpty()) return emptyList()
+        val grouped = layout.placedWords
+            .filter { it.lineIndex in selectedLineIndices }
+            .groupBy { it.lineIndex }
+            .toSortedMap()
 
-        val layout = layoutTokens(
-            tokens = augmented,
-            direction = direction,
-            canvasWidthPx = canvasWidthPx,
-            lineHeightPx = lineHeightPx,
-            topPaddingPx = topPaddingPx,
-            horizontalPaddingPx = horizontalPaddingPx,
-            wordSpacingPx = wordSpacingPx,
-            liftedWordScale = liftedWordScale,
-            padReferenceHeightPx = padReferenceHeightPx
-        )
-        return layout.placedWords.firstOrNull { it.tokenIndex == targetIndex }
+        val result = mutableListOf<LiftedToken>()
+        grouped.values.forEachIndexed { idx, wordsOnLine ->
+            if (idx > 0) {
+                result.add(LiftedToken(id = "lb_$idx", type = WordTokenType.LINE_BREAK))
+            }
+            result.addAll(wordsOnLine.map { it.token })
+        }
+        return result
     }
 }

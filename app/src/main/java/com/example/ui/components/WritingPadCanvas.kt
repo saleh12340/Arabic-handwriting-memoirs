@@ -32,6 +32,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.engine.PathSmoothing
+import com.example.engine.WordLifterEngine
+import com.example.model.DrawingTool
 import com.example.model.PaperStyle
 import com.example.model.VecPoint
 import com.example.model.VectorStroke
@@ -43,6 +45,7 @@ fun WritingPadCanvas(
     strokes: List<VectorStroke>,
     direction: WritingDirection,
     paperStyle: PaperStyle,
+    activeTool: DrawingTool,
     liftProgress: Float,
     isCountingDown: Boolean,
     onPadSizeChanged: (IntSize) -> Unit,
@@ -67,23 +70,22 @@ fun WritingPadCanvas(
     } else {
         MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
     }
-    val borderColor = if (isCountingDown) {
-        MaterialTheme.colorScheme.secondary
-    } else {
-        MaterialTheme.colorScheme.outlineVariant
+    val borderColor = when {
+        activeTool == DrawingTool.ERASER -> MaterialTheme.colorScheme.error.copy(alpha = 0.7f)
+        isCountingDown -> MaterialTheme.colorScheme.secondary
+        else -> MaterialTheme.colorScheme.outlineVariant
     }
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 6.dp)
+            .padding(horizontal = 10.dp, vertical = 4.dp)
     ) {
-        // Subtle auto-lift countdown linear progress indicator above the writing pad
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(5.dp)
-                .padding(horizontal = 8.dp)
+                .height(4.dp)
+                .padding(horizontal = 6.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
@@ -103,10 +105,10 @@ fun WritingPadCanvas(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 6.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .padding(top = 4.dp)
+                .clip(RoundedCornerShape(16.dp))
                 .background(padSurfaceColor)
-                .border(1.5.dp, borderColor, RoundedCornerShape(20.dp))
+                .border(1.5.dp, borderColor, RoundedCornerShape(16.dp))
                 .onSizeChanged(onPadSizeChanged)
         ) {
             Canvas(
@@ -150,32 +152,31 @@ fun WritingPadCanvas(
             ) {
                 val w = size.width
                 val h = size.height
-                // Balanced baseline for Arabic ascenders & descenders (ر، و، ي، م، ع، ن)
-                val baselineY = h * com.example.engine.WordLifterEngine.PAD_BASELINE_RATIO
+                val baselineY = h * WordLifterEngine.PAD_BASELINE_RATIO
                 val ascenderY = h * 0.24f
                 val descenderY = h * 0.84f
-                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(12f, 10f), 0f)
+                val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
 
                 drawLine(
                     color = subGuideColor,
-                    start = Offset(20.dp.toPx(), ascenderY),
-                    end = Offset(w - 20.dp.toPx(), ascenderY),
-                    strokeWidth = 1.2.dp.toPx(),
+                    start = Offset(16.dp.toPx(), ascenderY),
+                    end = Offset(w - 16.dp.toPx(), ascenderY),
+                    strokeWidth = 1.dp.toPx(),
                     pathEffect = dashEffect
                 )
                 drawLine(
                     color = subGuideColor,
-                    start = Offset(20.dp.toPx(), descenderY),
-                    end = Offset(w - 20.dp.toPx(), descenderY),
-                    strokeWidth = 1.2.dp.toPx(),
+                    start = Offset(16.dp.toPx(), descenderY),
+                    end = Offset(w - 16.dp.toPx(), descenderY),
+                    strokeWidth = 1.dp.toPx(),
                     pathEffect = dashEffect
                 )
 
                 drawLine(
                     color = guideColor,
-                    start = Offset(16.dp.toPx(), baselineY),
-                    end = Offset(w - 16.dp.toPx(), baselineY),
-                    strokeWidth = 2.dp.toPx()
+                    start = Offset(12.dp.toPx(), baselineY),
+                    end = Offset(w - 12.dp.toPx(), baselineY),
+                    strokeWidth = 1.8.dp.toPx()
                 )
 
                 for (stroke in strokes) {
@@ -189,22 +190,23 @@ fun WritingPadCanvas(
                 }
             }
 
-            if (strokes.isEmpty()) {
+            if (strokes.isEmpty() || activeTool == DrawingTool.ERASER) {
+                val hint = when {
+                    activeTool == DrawingTool.ERASER -> strings.eraserPadHint
+                    direction == WritingDirection.RTL -> strings.writingPadHintRtl
+                    else -> strings.writingPadHintLtr
+                }
                 Text(
-                    text = if (direction == WritingDirection.RTL) {
-                        strings.writingPadHintRtl
-                    } else {
-                        strings.writingPadHintLtr
-                    },
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = if (isDarkPad) {
-                        Color(0xFF8C9AB3)
-                    } else {
-                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
+                    text = hint,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = when {
+                        activeTool == DrawingTool.ERASER -> MaterialTheme.colorScheme.error.copy(alpha = 0.85f)
+                        isDarkPad -> Color(0xFF8C9AB3)
+                        else -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.65f)
                     },
                     modifier = Modifier
                         .align(Alignment.TopCenter)
-                        .padding(top = 12.dp, start = 16.dp, end = 16.dp)
+                        .padding(top = 8.dp, start = 12.dp, end = 12.dp)
                 )
             }
         }

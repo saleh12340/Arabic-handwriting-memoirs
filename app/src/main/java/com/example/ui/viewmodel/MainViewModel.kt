@@ -5,9 +5,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.NotebookRepository
 import com.example.data.SettingsRepository
+import com.example.engine.SmartSearchEngine
+import com.example.engine.SmartSearchMatch
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
-import com.example.model.Notebook
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
 import com.example.model.WritingDirection
@@ -19,9 +20,9 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
 data class HomeUiState(
-    val notebooks: List<Notebook> = emptyList(),
+    val results: List<SmartSearchMatch> = emptyList(),
     val searchQuery: String = "",
-    val isGridView: Boolean = true,
+    val isGridView: Boolean = false,
     val isLoaded: Boolean = false
 )
 
@@ -31,7 +32,7 @@ class MainViewModel(
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
-    private val isGridView = MutableStateFlow(true)
+    private val isGridView = MutableStateFlow(false) // Ledger list view is default for fast scanning
 
     val settings: StateFlow<AppSettings> = settingsRepository.settingsFlow
         .stateIn(
@@ -45,14 +46,9 @@ class MainViewModel(
         searchQuery,
         isGridView
     ) { notebooks, query, grid ->
-        val filtered = if (query.isBlank()) {
-            notebooks
-        } else {
-            val trimmed = query.trim()
-            notebooks.filter { it.title.contains(trimmed, ignoreCase = true) }
-        }
+        val matches = SmartSearchEngine.searchNotebooks(notebooks, query)
         HomeUiState(
-            notebooks = filtered,
+            results = matches,
             searchQuery = query,
             isGridView = grid,
             isLoaded = true
@@ -108,6 +104,10 @@ class MainViewModel(
 
     fun setLiftedWordScale(scale: Float) {
         viewModelScope.launch { settingsRepository.setLiftedWordScale(scale) }
+    }
+
+    fun setLineHeightScale(scale: Float) {
+        viewModelScope.launch { settingsRepository.setLineHeightScale(scale) }
     }
 
     fun setThemeMode(mode: ThemeMode) {

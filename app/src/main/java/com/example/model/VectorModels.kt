@@ -27,6 +27,11 @@ enum class AppLanguage {
     ENGLISH
 }
 
+enum class DrawingTool {
+    PEN,
+    ERASER
+}
+
 enum class InkColor(
     val displayName: String,
     val lightArgb: Long,
@@ -57,9 +62,9 @@ enum class StrokeThickness(
     val padStrokeDp: Float,
     val notebookStrokeDp: Float
 ) {
-    THIN("Thin", 3.2f, 1.4f),
-    MEDIUM("Medium", 6.2f, 2.2f),
-    THICK("Thick", 10.5f, 3.2f);
+    THIN("Thin", 2.8f, 1.15f),
+    MEDIUM("Medium", 5.0f, 1.75f),
+    THICK("Thick", 8.5f, 2.6f);
 
     companion object {
         fun fromName(name: String): StrokeThickness = entries.firstOrNull { it.name == name } ?: MEDIUM
@@ -103,15 +108,19 @@ data class Notebook(
     val tokens: List<LiftedToken>,
     val wordCount: Int,
     val createdAt: Long,
-    val updatedAt: Long
+    val updatedAt: Long,
+    val lastScrollY: Int = 0,
+    val lineNotes: Map<Int, String> = emptyMap(),
+    val draftPadStrokes: List<VectorStroke> = emptyList()
 )
 
 data class AppSettings(
     val autoLiftDelaySec: Float = 1.2f,
     val defaultDirection: WritingDirection = WritingDirection.RTL,
-    val paperStyle: PaperStyle = PaperStyle.STANDARD_RULED,
-    val wordSpacingDp: Float = 14f,
-    val liftedWordScale: Float = 1.0f,
+    val paperStyle: PaperStyle = PaperStyle.NARROW_RULED,
+    val wordSpacingDp: Float = 9f,
+    val liftedWordScale: Float = 0.78f,
+    val lineHeightScale: Float = 0.85f,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val appLanguage: AppLanguage = AppLanguage.ARABIC
 )

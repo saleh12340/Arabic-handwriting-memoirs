@@ -2,6 +2,7 @@ package com.example.data
 
 import com.example.model.LiftedToken
 import com.example.model.Notebook
+import com.example.model.VectorStroke
 import com.example.model.WordTokenType
 import com.example.model.WritingDirection
 import kotlinx.coroutines.flow.Flow
@@ -22,7 +23,7 @@ class NotebookRepository(private val dao: NotebookDao) {
         val now = System.currentTimeMillis()
         val notebook = Notebook(
             id = UUID.randomUUID().toString(),
-            title = title.trim().ifEmpty { "Untitled Notebook" },
+            title = title.trim().ifEmpty { "دفتر جديد" },
             direction = direction,
             tokens = emptyList(),
             wordCount = 0,
@@ -48,7 +49,10 @@ class NotebookRepository(private val dao: NotebookDao) {
         id: String,
         title: String,
         direction: WritingDirection,
-        tokens: List<LiftedToken>
+        tokens: List<LiftedToken>,
+        lastScrollY: Int? = null,
+        lineNotes: Map<Int, String>? = null,
+        draftPadStrokes: List<VectorStroke>? = null
     ) {
         val existing = dao.getNotebookById(id) ?: return
         val wordCount = tokens.count { it.type == WordTokenType.WORD }
@@ -58,7 +62,24 @@ class NotebookRepository(private val dao: NotebookDao) {
                 direction = direction.name,
                 tokensJson = VectorSerializer.serialize(tokens),
                 wordCount = wordCount,
-                updatedAt = System.currentTimeMillis()
+                updatedAt = System.currentTimeMillis(),
+                lastScrollY = lastScrollY ?: existing.lastScrollY,
+                lineNotesJson = lineNotes?.let { VectorSerializer.serializeLineNotes(it) } ?: existing.lineNotesJson,
+                draftPadJson = draftPadStrokes?.let { VectorSerializer.serializeStrokes(it) } ?: existing.draftPadJson
+            )
+        )
+    }
+
+    suspend fun saveDraftAndScroll(
+        id: String,
+        lastScrollY: Int,
+        draftPadStrokes: List<VectorStroke>
+    ) {
+        val existing = dao.getNotebookById(id) ?: return
+        dao.upsertNotebook(
+            existing.copy(
+                lastScrollY = lastScrollY.coerceAtLeast(0),
+                draftPadJson = VectorSerializer.serializeStrokes(draftPadStrokes)
             )
         )
     }
@@ -68,16 +89,18 @@ class NotebookRepository(private val dao: NotebookDao) {
     }
 
     private fun NotebookEntity.toDomain(): Notebook {
-        val dir = runCatching { WritingDirection.valueOf(direction) }.getOrDefault(WritingDirection.LTR)
-        val tokens = VectorSerializer.deserialize(tokensJson)
+        val dir = runCatching { WritingDirection.valueOf(direction) }.getOrDefault(WritingDirection.RTL)
         return Notebook(
             id = id,
             title = title,
             direction = dir,
-            tokens = tokens,
+            tokens = VectorSerializer.deserialize(tokensJson),
             wordCount = wordCount,
             createdAt = createdAt,
-            updatedAt = updatedAt
+            updatedAt = updatedAt,
+            lastScrollY = lastScrollY,
+            lineNotes = VectorSerializer.deserializeLineNotes(lineNotesJson),
+            draftPadStrokes = VectorSerializer.deserializeStrokes(draftPadJson)
         )
     }
 
@@ -89,7 +112,10 @@ class NotebookRepository(private val dao: NotebookDao) {
             tokensJson = VectorSerializer.serialize(tokens),
             wordCount = wordCount,
             createdAt = createdAt,
-            updatedAt = updatedAt
+            updatedAt = updatedAt,
+            lastScrollY = lastScrollY,
+            lineNotesJson = VectorSerializer.serializeLineNotes(lineNotes),
+            draftPadJson = VectorSerializer.serializeStrokes(draftPadStrokes)
         )
     }
 }

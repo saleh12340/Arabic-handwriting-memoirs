@@ -68,10 +68,40 @@ object NotebookExporter {
         context.startActivity(Intent.createChooser(shareIntent, "Share ${notebook.title}"))
     }
 
+    suspend fun shareThermalBitmap(
+        context: Context,
+        bitmap: Bitmap,
+        name: String = "thermal_note"
+    ) {
+        val file = withContext(Dispatchers.IO) {
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val safeName = name.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "thermal_note" }
+            val outFile = File(exportDir, "${safeName}_thermal.png")
+            FileOutputStream(outFile).use { stream ->
+                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            }
+            outFile
+        }
+        val uri = FileProvider.getUriForFile(
+            context,
+            "${context.packageName}.fileprovider",
+            file
+        )
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "image/png"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        context.startActivity(Intent.createChooser(shareIntent, name))
+    }
+
     private fun renderNotebookBitmap(notebook: Notebook, settings: AppSettings): Bitmap {
         val width = 1440
         val densityScale = 3.2f
-        val lineHeightPx = NotebookLayoutEngine.lineHeightDpForPaper(settings.paperStyle) * densityScale
+        val lineHeightPx = NotebookLayoutEngine.lineHeightDpForPaper(
+            settings.paperStyle,
+            settings.lineHeightScale
+        ) * densityScale
         val topHeaderHeight = 150f
         val horizontalPad = 56f * densityScale
         val wordSpacing = settings.wordSpacingDp * densityScale
@@ -112,7 +142,10 @@ object NotebookExporter {
         val pageWidth = 1240
         val pageHeight = 1754
         val densityScale = 2.8f
-        val lineHeightPx = NotebookLayoutEngine.lineHeightDpForPaper(settings.paperStyle) * densityScale
+        val lineHeightPx = NotebookLayoutEngine.lineHeightDpForPaper(
+            settings.paperStyle,
+            settings.lineHeightScale
+        ) * densityScale
         val topHeaderHeight = 135f
         val horizontalPad = 48f * densityScale
         val wordSpacing = settings.wordSpacingDp * densityScale

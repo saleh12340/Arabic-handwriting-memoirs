@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.NotebookRepository
 import com.example.engine.WordLifterEngine
+import com.example.model.DrawingTool
 import com.example.model.InkColor
 import com.example.model.LiftedToken
 import com.example.model.Notebook
@@ -25,6 +26,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+import kotlin.math.hypot
 
 data class LiftWordEvent(
     val token: LiftedToken,
@@ -35,12 +37,17 @@ data class LiftWordEvent(
 data class EditorUiState(
     val notebookId: String = "",
     val title: String = "",
-    val direction: WritingDirection = WritingDirection.LTR,
+    val direction: WritingDirection = WritingDirection.RTL,
     val tokens: List<LiftedToken> = emptyList(),
     val padStrokes: List<VectorStroke> = emptyList(),
+    val lineNotes: Map<Int, String> = emptyMap(),
+    val initialScrollY: Int = 0,
+    val activeTool: DrawingTool = DrawingTool.PEN,
     val activeInkColor: InkColor = InkColor.BLACK,
     val activeThickness: StrokeThickness = StrokeThickness.MEDIUM,
     val selectedTokenId: String? = null,
+    val isSelectLinesMode: Boolean = false,
+    val selectedLineIndices: Set<Int> = emptySet(),
     val editingInsertIndex: Int? = null,
     val liftProgress: Float = 0f,
     val isCountingDown: Boolean = false,
@@ -64,23 +71,25 @@ class EditorViewModel(
     private val redoStack = ArrayDeque<List<LiftedToken>>()
     private var createdAt: Long = System.currentTimeMillis()
     private var countdownJob: Job? = null
+    private var draftSaveJob: Job? = null
     private var isTouchingPad = false
     private var padHeightPx: Float = 0f
-
-    fun updatePadHeight(heightPx: Float) {
-        if (heightPx > 0f) padHeightPx = heightPx
-    }
+    private var latestScrollY: Int = 0
 
     init {
         viewModelScope.launch {
             val loaded = notebookRepository.getNotebook(notebookId)
             if (loaded != null) {
                 createdAt = loaded.createdAt
+                latestScrollY = loaded.lastScrollY
                 _uiState.update {
                     it.copy(
                         title = loaded.title,
                         direction = loaded.direction,
                         tokens = loaded.tokens,
+                        padStrokes = loaded.draftPadStrokes,
+                        lineNotes = loaded.lineNotes,
+                        initialScrollY = loaded.lastScrollY,
                         isLoaded = true
                     )
                 }
@@ -88,6 +97,16 @@ class EditorViewModel(
                 _uiState.update { it.copy(isLoaded = true) }
             }
         }
+    }
+
+    fun updatePadHeight(heightPx: Float) {
+        if (heightPx > 0f) padHeightPx = heightPx
+    }
+
+    fun onScrollChanged(scrollY: Int) {
+        if (scrollY == latestScrollY) return
+        latestScrollY = scrollY.coerceAtLeast(0)
+        scheduleDraftSave()
     }
 
     fun buildCurrentNotebookSnapshot(): Notebook {
@@ -99,7 +118,10 @@ class EditorViewModel(
             tokens = state.tokens,
             wordCount = state.tokens.count { it.type == WordTokenType.WORD },
             createdAt = createdAt,
-            updatedAt = System.currentTimeMillis()
+            updatedAt = System.currentTimeMillis(),
+            lastScrollY = latestScrollY,
+            lineNotes = state.lineNotes,
+            draftPadStrokes = state.padStrokes
         )
     }
 
@@ -120,8 +142,21 @@ class EditorViewModel(
         persistNow()
     }
 
+    fun selectTool(tool: DrawingTool) {
+        if (tool == DrawingTool.ERASER) {
+            cancelCountdown()
+        }
+        _uiState.update {
+            it.copy(
+                activeTool = tool,
+                isCountingDown = if (tool == DrawingTool.ERASER) false else it.isCountingDown,
+                liftProgress = if (tool == DrawingTool.ERASER) 0f else it.liftProgress
+            )
+        }
+    }
+
     fun selectInkColor(color: InkColor) {
-        _uiState.update { it.copy(activeInkColor = color) }
+        _uiState.update { it.copy(activeInkColor = color, activeTool = DrawingTool.PEN) }
     }
 
     fun selectThickness(thickness: StrokeThickness) {
@@ -134,7 +169,51 @@ class EditorViewModel(
         }
     }
 
+    fun toggleSelectLinesMode() {
+        _uiState.update { state ->
+            state.copy(
+                isSelectLinesMode = !state.isSelectLinesMode,
+                selectedTokenId = null
+            )
+        }
+    }
+
+    fun toggleLineSelection(lineIndex: Int) {
+        _uiState.update { state ->
+            val updated = state.selectedLineIndices.toMutableSet()
+            if (!updated.add(lineIndex)) {
+                updated.remove(lineIndex)
+            }
+            state.copy(selectedLineIndices = updated)
+        }
+    }
+
+    fun clearLineSelection() {
+        _uiState.update { it.copy(selectedLineIndices = emptySet(), isSelectLinesMode = false) }
+    }
+
+    fun saveLineNote(lineIndex: Int, noteText: String) {
+        val trimmed = noteText.trim()
+        _uiState.update { state ->
+            val updated = state.lineNotes.toMutableMap()
+            if (trimmed.isEmpty()) {
+                updated.remove(lineIndex)
+            } else {
+                updated[lineIndex] = trimmed
+            }
+            state.copy(lineNotes = updated)
+        }
+        persistNow()
+    }
+
     fun onPadStrokeStart(point: VecPoint) {
+        if (_uiState.value.activeTool == DrawingTool.ERASER) {
+            isTouchingPad = true
+            cancelCountdown()
+            eraseNearPoint(point)
+            return
+        }
+
         isTouchingPad = true
         cancelCountdown()
         _uiState.update { state ->
@@ -153,6 +232,11 @@ class EditorViewModel(
     }
 
     fun onPadStrokeMove(point: VecPoint) {
+        if (_uiState.value.activeTool == DrawingTool.ERASER) {
+            eraseNearPoint(point)
+            return
+        }
+
         _uiState.update { state ->
             val strokes = state.padStrokes
             if (strokes.isEmpty()) return@update state
@@ -170,8 +254,22 @@ class EditorViewModel(
 
     fun onPadStrokeEnd(autoLiftDelaySec: Float) {
         isTouchingPad = false
+        scheduleDraftSave()
+        if (_uiState.value.activeTool == DrawingTool.ERASER) return
         if (_uiState.value.padStrokes.isEmpty()) return
         startCountdown(autoLiftDelaySec)
+    }
+
+    private fun eraseNearPoint(point: VecPoint, radiusPx: Float = 26f) {
+        _uiState.update { state ->
+            val remaining = state.padStrokes.filterNot { stroke ->
+                stroke.points.any { pt ->
+                    hypot((pt.x - point.x).toDouble(), (pt.y - point.y).toDouble()) <= radiusPx
+                }
+            }
+            if (remaining.size == state.padStrokes.size) state
+            else state.copy(padStrokes = remaining, isCountingDown = false, liftProgress = 0f)
+        }
     }
 
     private fun startCountdown(delaySec: Float) {
@@ -187,7 +285,10 @@ class EditorViewModel(
                 if (elapsed >= totalMs) break
                 delay(16L)
             }
-            if (!isTouchingPad && _uiState.value.padStrokes.isNotEmpty()) {
+            if (!isTouchingPad &&
+                _uiState.value.activeTool == DrawingTool.PEN &&
+                _uiState.value.padStrokes.isNotEmpty()
+            ) {
                 triggerLiftNow()
             } else {
                 _uiState.update { it.copy(isCountingDown = false, liftProgress = 0f) }
@@ -210,6 +311,29 @@ class EditorViewModel(
                 isCountingDown = false
             )
         }
+        persistNow()
+    }
+
+    fun clearPage() {
+        cancelCountdown()
+        val state = _uiState.value
+        if (state.tokens.isEmpty() && state.padStrokes.isEmpty()) return
+        pushUndoSnapshot(state.tokens)
+        _uiState.update {
+            it.copy(
+                tokens = emptyList(),
+                padStrokes = emptyList(),
+                selectedTokenId = null,
+                selectedLineIndices = emptySet(),
+                isSelectLinesMode = false,
+                editingInsertIndex = null,
+                liftProgress = 0f,
+                isCountingDown = false,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+        persistNow()
     }
 
     fun triggerLiftNow() {
@@ -232,7 +356,6 @@ class EditorViewModel(
             null
         }
 
-        // Clear bottom pad immediately so the user can keep writing without delay
         _uiState.update {
             it.copy(
                 tokens = updatedTokens,
@@ -241,6 +364,7 @@ class EditorViewModel(
                 liftProgress = 0f,
                 isCountingDown = false,
                 selectedTokenId = null,
+                activeTool = DrawingTool.PEN,
                 canUndo = undoStack.isNotEmpty(),
                 canRedo = redoStack.isNotEmpty()
             )
@@ -323,6 +447,7 @@ class EditorViewModel(
                 padStrokes = restoredStrokes,
                 editingInsertIndex = index,
                 selectedTokenId = null,
+                activeTool = DrawingTool.PEN,
                 liftProgress = 0f,
                 isCountingDown = false,
                 canUndo = undoStack.isNotEmpty(),
@@ -372,20 +497,39 @@ class EditorViewModel(
         redoStack.clear()
     }
 
-    private fun persistNow() {
+    private fun scheduleDraftSave() {
+        draftSaveJob?.cancel()
+        draftSaveJob = viewModelScope.launch {
+            delay(350L)
+            val state = _uiState.value
+            if (!state.isLoaded) return@launch
+            notebookRepository.saveDraftAndScroll(
+                id = state.notebookId,
+                lastScrollY = latestScrollY,
+                draftPadStrokes = state.padStrokes
+            )
+        }
+    }
+
+    fun persistNow() {
         val state = _uiState.value
+        if (!state.isLoaded) return
         viewModelScope.launch {
             notebookRepository.updateNotebookContent(
                 id = state.notebookId,
                 title = state.title,
                 direction = state.direction,
-                tokens = state.tokens
+                tokens = state.tokens,
+                lastScrollY = latestScrollY,
+                lineNotes = state.lineNotes,
+                draftPadStrokes = state.padStrokes
             )
         }
     }
 
     override fun onCleared() {
         cancelCountdown()
+        draftSaveJob?.cancel()
         super.onCleared()
     }
 

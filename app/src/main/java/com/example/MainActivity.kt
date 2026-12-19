@@ -7,9 +7,16 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.LayoutDirection
@@ -21,10 +28,12 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.model.AppLanguage
+import com.example.model.Notebook
 import com.example.ui.screens.EditorScreen
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
+import com.example.ui.screens.ThermalPrintScreen
 import com.example.ui.theme.InkLiftTheme
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.theme.stringsForLanguage
@@ -36,7 +45,12 @@ object NavRoutes {
     const val ROUTE_HOME = "home"
     const val ROUTE_SETTINGS = "settings"
     const val ROUTE_EDITOR = "editor/{noteId}"
+    const val ROUTE_THERMAL = "thermal/{noteId}?lines={lines}"
     fun editorRoute(noteId: String): String = "editor/$noteId"
+    fun thermalRoute(noteId: String, selectedLines: Set<Int>): String {
+        val encodedLines = selectedLines.sorted().joinToString(",")
+        return "thermal/$noteId?lines=$encodedLines"
+    }
 }
 
 class MainActivity : ComponentActivity() {
@@ -122,8 +136,56 @@ fun InkLiftAppRoot() {
                         state = editorState,
                         settings = settings,
                         viewModel = editorViewModel,
+                        onOpenThermalPrint = { selectedLines ->
+                            navController.navigate(NavRoutes.thermalRoute(noteId, selectedLines))
+                        },
                         onBack = { navController.popBackStack() }
                     )
+                }
+
+                composable(
+                    route = NavRoutes.ROUTE_THERMAL,
+                    arguments = listOf(
+                        navArgument("noteId") { type = NavType.StringType },
+                        navArgument("lines") {
+                            type = NavType.StringType
+                            defaultValue = ""
+                        }
+                    )
+                ) { backStackEntry ->
+                    val noteId = backStackEntry.arguments?.getString("noteId") ?: return@composable
+                    val linesArg = backStackEntry.arguments?.getString("lines").orEmpty()
+                    val selectedLines = linesArg.split(",")
+                        .mapNotNull { it.trim().toIntOrNull() }
+                        .toSet()
+
+                    val loadedNotebook by produceState<Pair<Boolean, Notebook?>>(
+                        initialValue = false to null,
+                        key1 = noteId
+                    ) {
+                        value = true to app.notebookRepository.getNotebook(noteId)
+                    }
+
+                    val (isLoaded, notebook) = loadedNotebook
+                    if (!isLoaded) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator()
+                        }
+                    } else if (notebook != null) {
+                        ThermalPrintScreen(
+                            notebook = notebook,
+                            initialSelectedLines = selectedLines,
+                            settings = settings,
+                            onBack = { navController.popBackStack() }
+                        )
+                    } else {
+                        LaunchedEffect(noteId) {
+                            navController.popBackStack()
+                        }
+                    }
                 }
 
                 composable(NavRoutes.ROUTE_SETTINGS) {
@@ -134,6 +196,7 @@ fun InkLiftAppRoot() {
                         onPaperStyleChange = mainViewModel::setPaperStyle,
                         onWordSpacingChange = mainViewModel::setWordSpacing,
                         onLiftedWordScaleChange = mainViewModel::setLiftedWordScale,
+                        onLineHeightScaleChange = mainViewModel::setLineHeightScale,
                         onThemeModeChange = mainViewModel::setThemeMode,
                         onAppLanguageChange = mainViewModel::setAppLanguage,
                         onBack = { navController.popBackStack() }

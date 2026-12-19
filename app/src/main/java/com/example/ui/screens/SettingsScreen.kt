@@ -64,6 +64,7 @@ fun SettingsScreen(
     onPaperStyleChange: (PaperStyle) -> Unit,
     onWordSpacingChange: (Float) -> Unit,
     onLiftedWordScaleChange: (Float) -> Unit,
+    onLineHeightScaleChange: (Float) -> Unit,
     onThemeModeChange: (ThemeMode) -> Unit,
     onAppLanguageChange: (AppLanguage) -> Unit,
     onBack: () -> Unit
@@ -263,9 +264,9 @@ fun SettingsScreen(
                         )
                     }
                     Slider(
-                        value = settings.wordSpacingDp,
+                        value = settings.wordSpacingDp.coerceIn(4f, 28f),
                         onValueChange = onWordSpacingChange,
-                        valueRange = 6f..32f,
+                        valueRange = 4f..28f,
                         modifier = Modifier.testTag("word_spacing_slider")
                     )
 
@@ -287,10 +288,34 @@ fun SettingsScreen(
                         )
                     }
                     Slider(
-                        value = settings.liftedWordScale,
+                        value = settings.liftedWordScale.coerceIn(0.55f, 1.4f),
                         onValueChange = { onLiftedWordScaleChange((it * 20f).toInt() / 20f) },
-                        valueRange = 0.6f..1.5f,
+                        valueRange = 0.55f..1.4f,
                         modifier = Modifier.testTag("lifted_scale_slider")
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.settingsLineSpacing,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = String.format(Locale.US, "%.2fx", settings.lineHeightScale),
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Slider(
+                        value = settings.lineHeightScale.coerceIn(0.65f, 1.35f),
+                        onValueChange = { onLineHeightScaleChange((it * 20f).toInt() / 20f) },
+                        valueRange = 0.65f..1.35f,
+                        modifier = Modifier.testTag("line_spacing_slider")
                     )
                 }
 
