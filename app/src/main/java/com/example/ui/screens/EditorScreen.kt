@@ -1,8 +1,15 @@
 package com.example.ui.screens
 
+import android.Manifest
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -37,6 +44,7 @@ import androidx.compose.material.icons.rounded.AutoFixNormal
 import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
@@ -44,10 +52,12 @@ import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.SpaceBar
+import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -63,6 +73,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.minimumInteractiveComponentSize
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
@@ -97,12 +108,19 @@ import com.example.engine.ExportFormat
 import com.example.engine.NotebookExporter
 import com.example.engine.NotebookLayoutEngine
 import com.example.engine.PathSmoothing
+import com.example.engine.PrintJobStatus
+import com.example.engine.ThermalPrintEngine
+import com.example.engine.ThermalPrintMode
+import com.example.engine.ThermalPrintOptions
+import com.example.engine.ThermalPrintResult
+import com.example.engine.ThermalPrinterClient
 import com.example.model.AppSettings
 import com.example.model.DrawingTool
 import com.example.model.InkColor
 import com.example.model.LiftedToken
 import com.example.model.PaperStyle
 import com.example.model.StrokeThickness
+import com.example.model.ThermalPrinterSettings
 import com.example.model.WritingDirection
 import com.example.ui.components.NotebookPaperCanvas
 import com.example.ui.components.WritingPadCanvas
@@ -110,6 +128,8 @@ import com.example.ui.theme.LocalAppStrings
 import com.example.ui.viewmodel.EditorUiState
 import com.example.ui.viewmodel.EditorViewModel
 import com.example.ui.viewmodel.LiftWordEvent
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -126,8 +146,11 @@ private class FlyingWordState(
 fun EditorScreen(
     state: EditorUiState,
     settings: AppSettings,
+    thermalSettings: ThermalPrinterSettings,
+    printerClient: ThermalPrinterClient,
     viewModel: EditorViewModel,
     onOpenThermalPrint: (Set<Int>) -> Unit,
+    onRecordSuccessfulPrint: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -135,15 +158,18 @@ fun EditorScreen(
     val density = LocalDensity.current
     val coroutineScope = rememberCoroutineScope()
     val notebookScrollState = rememberScrollState()
+    val printStatus by printerClient.status.collectAsStateWithLifecycle()
 
     var showEditTitleDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showClearPageDialog by remember { mutableStateOf(false) }
     var lineNoteTargetIndex by remember { mutableStateOf<Int?>(null) }
     var restoredScroll by remember { mutableStateOf(false) }
+    var pendingOneTapPrintAfterPermission by remember { mutableStateOf(false) }
 
     var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
     var notebookPaneOrigin by remember { mutableStateOf(Offset.Zero) }
+    var notebookSheetOrigin by remember { mutableStateOf(Offset.Zero) }
     var notebookViewportHeightPx by remember { mutableFloatStateOf(0f) }
     var notebookCanvasWidthPx by remember { mutableFloatStateOf(0f) }
 
@@ -152,6 +178,88 @@ fun EditorScreen(
 
     val flyingWords = remember { mutableStateListOf<FlyingWordState>() }
     val hiddenTokenIds = remember { mutableStateListOf<String>() }
+
+    fun estimateCurrentPageIndex(): Int {
+        val lineHeightPx = with(density) {
+            NotebookLayoutEngine.lineHeightDpForPaper(
+                settings.paperStyle,
+                settings.lineHeightScale
+            ).dp.toPx()
+        }
+        val topPaddingPx = with(density) { 10.dp.toPx() }
+        val pageHeightPx = lineHeightPx * NotebookLayoutEngine.DEFAULT_LINES_PER_PAGE
+        if (pageHeightPx <= 0f) return 0
+        val sampleLayout = NotebookLayoutEngine.layoutTokens(
+            tokens = viewModel.uiState.value.tokens,
+            direction = viewModel.uiState.value.direction,
+            canvasWidthPx = notebookCanvasWidthPx.coerceAtLeast(320f),
+            lineHeightPx = lineHeightPx,
+            topPaddingPx = topPaddingPx,
+            horizontalPaddingPx = with(density) { 26.dp.toPx() },
+            wordSpacingPx = with(density) { settings.wordSpacingDp.dp.toPx() },
+            liftedWordScale = settings.liftedWordScale,
+            padReferenceHeightPx = padSize.height.toFloat().coerceAtLeast(160f)
+        )
+        val nonEmptyLines = sampleLayout.placedWords.map { it.lineIndex }
+        if (nonEmptyLines.isEmpty()) return 0
+        val maxPage = NotebookLayoutEngine.pageIndexForLine(nonEmptyLines.max())
+        val visibleCenterY = notebookScrollState.value + notebookViewportHeightPx * 0.45f
+        val visiblePage = ((visibleCenterY - topPaddingPx).coerceAtLeast(0f) / pageHeightPx).toInt()
+        return visiblePage.coerceIn(0, maxPage)
+    }
+
+    fun triggerInstantOneTapPrint() {
+        if (printerClient.isPrinting) return
+        viewModel.persistNow()
+        if (!thermalSettings.hasSavedPrinter) {
+            onOpenThermalPrint(emptySet())
+            return
+        }
+        val snapshot = viewModel.buildCurrentNotebookSnapshot()
+        val pageIndex = estimateCurrentPageIndex()
+        val printOptions = ThermalPrintOptions.fromSettings(
+            printerSettings = thermalSettings,
+            mode = ThermalPrintMode.FULL_PAGE,
+            targetPageIndex = pageIndex
+        )
+        coroutineScope.launch(Dispatchers.Default) {
+            val result = printerClient.printIsolatedPayload(
+                printerName = thermalSettings.savedPrinterName.ifBlank { thermalSettings.savedPrinterAddress },
+                deviceAddress = thermalSettings.savedPrinterAddress,
+                pacingMs = thermalSettings.chunkPacingMs(),
+                buildPayload = {
+                    ThermalPrintEngine.buildIsolatedPrintPayload(
+                        notebook = snapshot,
+                        appSettings = settings,
+                        options = printOptions
+                    )
+                }
+            )
+            if (result is ThermalPrintResult.Success) {
+                val summary = "${thermalSettings.paperWidthMm}mm • ${java.text.SimpleDateFormat("HH:mm", java.util.Locale.US).format(java.util.Date())}"
+                onRecordSuccessfulPrint(summary)
+            }
+        }
+    }
+
+    val btPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted && pendingOneTapPrintAfterPermission) {
+            pendingOneTapPrintAfterPermission = false
+            triggerInstantOneTapPrint()
+        } else {
+            pendingOneTapPrintAfterPermission = false
+        }
+    }
+
+    // Auto-clear success banner so the paper stays calm and uncluttered
+    LaunchedEffect(printStatus) {
+        if (printStatus is PrintJobStatus.Success || printStatus is PrintJobStatus.Stopped) {
+            delay(2600L)
+            printerClient.clearStatus()
+        }
+    }
 
     // Restore last scroll position once notebook finishes loading
     LaunchedEffect(state.isLoaded, state.initialScrollY) {
@@ -210,19 +318,21 @@ fun EditorScreen(
 
             val placedTarget = layout.placedWords.firstOrNull { it.token.id == event.token.id }
             if (placedTarget != null && notebookCanvasWidthPx > 0f) {
-                val targetScroll = (placedTarget.rect.bottom - notebookViewportHeightPx + lineHeightPx * 1.3f)
-                    .toInt()
-                    .coerceAtLeast(0)
+                val currentScroll = notebookScrollState.value
                 val needsScroll =
-                    placedTarget.rect.bottom > notebookScrollState.value + notebookViewportHeightPx - lineHeightPx * 0.4f ||
-                        placedTarget.rect.top < notebookScrollState.value
-                val scrollOffset = if (needsScroll) {
+                    placedTarget.rect.bottom > currentScroll + notebookViewportHeightPx - lineHeightPx * 0.4f ||
+                        placedTarget.rect.top < currentScroll
+                val targetScroll = if (needsScroll) {
+                    (placedTarget.rect.bottom - notebookViewportHeightPx + lineHeightPx * 1.3f)
+                        .toInt()
+                        .coerceAtLeast(0)
+                } else {
+                    currentScroll
+                }
+                if (needsScroll) {
                     launch {
                         notebookScrollState.animateScrollTo(targetScroll)
                     }
-                    targetScroll.toFloat()
-                } else {
-                    notebookScrollState.value.toFloat()
                 }
 
                 val startRect = Rect(
@@ -232,11 +342,18 @@ fun EditorScreen(
                     bottom = padOrigin.y - rootOriginInWindow.y + event.sourcePadRect.bottom
                 )
 
+                val anchorOriginX = if (notebookSheetOrigin.x > 0f) notebookSheetOrigin.x else notebookPaneOrigin.x
+                val anchorOriginY = if (notebookSheetOrigin.y > 0f) {
+                    notebookSheetOrigin.y + (currentScroll - targetScroll)
+                } else {
+                    notebookPaneOrigin.y - targetScroll
+                }
+
                 val endRect = Rect(
-                    left = notebookPaneOrigin.x - rootOriginInWindow.x + placedTarget.rect.left,
-                    top = notebookPaneOrigin.y - rootOriginInWindow.y + placedTarget.rect.top - scrollOffset,
-                    right = notebookPaneOrigin.x - rootOriginInWindow.x + placedTarget.rect.right,
-                    bottom = notebookPaneOrigin.y - rootOriginInWindow.y + placedTarget.rect.bottom - scrollOffset
+                    left = anchorOriginX - rootOriginInWindow.x + placedTarget.rect.left,
+                    top = anchorOriginY - rootOriginInWindow.y + placedTarget.rect.top,
+                    right = anchorOriginX - rootOriginInWindow.x + placedTarget.rect.right,
+                    bottom = anchorOriginY - rootOriginInWindow.y + placedTarget.rect.bottom
                 )
 
                 hiddenTokenIds.add(event.token.id)
@@ -324,17 +441,36 @@ fun EditorScreen(
                             contentDescription = strings.editorRedo
                         )
                     }
+                    val isPrintingNow = printStatus is PrintJobStatus.Preparing ||
+                        printStatus is PrintJobStatus.Connecting ||
+                        printStatus is PrintJobStatus.Sending
                     IconButton(
                         onClick = {
-                            viewModel.persistNow()
-                            onOpenThermalPrint(state.selectedLineIndices)
+                            if (isPrintingNow) return@IconButton
+                            if (!thermalSettings.hasSavedPrinter) {
+                                viewModel.persistNow()
+                                onOpenThermalPrint(emptySet())
+                            } else if (!printerClient.hasBluetoothPermission() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                pendingOneTapPrintAfterPermission = true
+                                btPermissionLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                            } else {
+                                triggerInstantOneTapPrint()
+                            }
                         },
+                        enabled = !isPrintingNow,
                         modifier = Modifier.testTag("thermal_print_top_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Print,
-                            contentDescription = strings.editorThermalPrint
-                        )
+                        if (isPrintingNow) {
+                            CircularProgressIndicator(
+                                strokeWidth = 2.dp,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Rounded.Print,
+                                contentDescription = strings.editorThermalPrint
+                            )
+                        }
                     }
                     Box {
                         IconButton(
@@ -350,6 +486,15 @@ fun EditorScreen(
                             expanded = showOverflowMenu,
                             onDismissRequest = { showOverflowMenu = false }
                         ) {
+                            DropdownMenuItem(
+                                text = { Text(strings.thermalSettingsMenu) },
+                                leadingIcon = { Icon(Icons.Rounded.Print, null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.persistNow()
+                                    onOpenThermalPrint(state.selectedLineIndices)
+                                }
+                            )
                             DropdownMenuItem(
                                 text = { Text(strings.editorSelectLinesMode) },
                                 leadingIcon = { Icon(Icons.Rounded.Checklist, null) },
@@ -451,6 +596,7 @@ fun EditorScreen(
                             hiddenTokenIds = hiddenTokenIds.toSet(),
                             scrollState = notebookScrollState,
                             onCanvasWidthMeasured = { notebookCanvasWidthPx = it },
+                            onSheetOriginMeasured = { notebookSheetOrigin = it },
                             onWordTapped = { tokenId -> viewModel.selectToken(tokenId) },
                             onLineToggleSelect = { lineIdx -> viewModel.toggleLineSelection(lineIdx) },
                             onOpenLineNote = { lineIdx -> lineNoteTargetIndex = lineIdx },
@@ -462,6 +608,103 @@ fun EditorScreen(
                             },
                             onDeleteSelectedWord = { viewModel.deleteSelectedWord() }
                         )
+
+                        // Compact floating one-tap print status banner (never steals paper layout space)
+                        androidx.compose.animation.AnimatedVisibility(
+                            visible = printStatus !is PrintJobStatus.Idle,
+                            enter = fadeIn(),
+                            exit = fadeOut(),
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(horizontal = 12.dp, vertical = 8.dp)
+                        ) {
+                            val status = printStatus
+                            val isError = status is PrintJobStatus.Error
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isError) {
+                                    MaterialTheme.colorScheme.errorContainer
+                                } else {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                },
+                                shadowElevation = 6.dp,
+                                modifier = Modifier.testTag("quick_print_status_banner")
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    when (status) {
+                                        is PrintJobStatus.Preparing -> {
+                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                            Text(strings.thermalQuickPrintSending, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        is PrintJobStatus.Connecting -> {
+                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                            Text(status.printerName, style = MaterialTheme.typography.labelMedium, maxLines = 1)
+                                            IconButton(onClick = { printerClient.requestStop() }) {
+                                                Icon(Icons.Rounded.Stop, contentDescription = strings.thermalStopButton)
+                                            }
+                                        }
+                                        is PrintJobStatus.Sending -> {
+                                            CircularProgressIndicator(strokeWidth = 2.dp, modifier = Modifier.size(16.dp))
+                                            Text("${(status.progress * 100).toInt()}%", style = MaterialTheme.typography.labelMedium)
+                                            IconButton(onClick = { printerClient.requestStop() }) {
+                                                Icon(Icons.Rounded.Stop, contentDescription = strings.thermalStopButton)
+                                            }
+                                        }
+                                        is PrintJobStatus.Success -> {
+                                            Icon(Icons.Rounded.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Text(
+                                                text = strings.thermalQuickPrintSuccess(status.linesCount, status.lengthMm),
+                                                style = MaterialTheme.typography.labelMedium
+                                            )
+                                        }
+                                        PrintJobStatus.Stopped -> {
+                                            Text(strings.thermalStopButton, style = MaterialTheme.typography.labelMedium)
+                                        }
+                                        is PrintJobStatus.Error -> {
+                                            Text(
+                                                text = status.message,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            if (status.isConnectionLost) {
+                                                TextButton(
+                                                    onClick = { triggerInstantOneTapPrint() },
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Text(strings.thermalReconnect)
+                                                }
+                                            }
+                                            if (status.isPrinterMissing || status.isConnectionLost) {
+                                                TextButton(
+                                                    onClick = {
+                                                        printerClient.clearStatus()
+                                                        onOpenThermalPrint(state.selectedLineIndices)
+                                                    },
+                                                    modifier = Modifier.height(48.dp)
+                                                ) {
+                                                    Text(strings.thermalChangePrinter)
+                                                }
+                                            }
+                                            IconButton(onClick = { printerClient.clearStatus() }) {
+                                                Icon(
+                                                    Icons.Rounded.Close,
+                                                    contentDescription = strings.cancel,
+                                                    tint = MaterialTheme.colorScheme.onErrorContainer
+                                                )
+                                            }
+                                        }
+                                        PrintJobStatus.Idle -> Unit
+                                    }
+                                }
+                            }
+                        }
 
                         // Minimal direction badge opposite the writing margin
                         Surface(

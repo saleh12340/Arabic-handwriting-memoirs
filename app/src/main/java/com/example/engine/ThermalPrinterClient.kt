@@ -9,10 +9,17 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
 import java.io.IOException
+import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 data class PairedPrinterDevice(
     val name: String,
@@ -20,19 +27,236 @@ data class PairedPrinterDevice(
 )
 
 sealed interface ThermalPrintResult {
-    data object Success : ThermalPrintResult
+    data class Success(val jobId: Long) : ThermalPrintResult
     data object Stopped : ThermalPrintResult
-    data class Error(val message: String) : ThermalPrintResult
+    data class Error(
+        val message: String,
+        val isConnectionLost: Boolean = false,
+        val isPrinterMissing: Boolean = false,
+        val isPermissionMissing: Boolean = false
+    ) : ThermalPrintResult
 }
 
+sealed interface PrintJobStatus {
+    data object Idle : PrintJobStatus
+    data object Preparing : PrintJobStatus
+    data class Connecting(val printerName: String) : PrintJobStatus
+    data class Sending(val progress: Float) : PrintJobStatus
+    data class Success(val jobId: Long, val linesCount: Int, val lengthMm: Float) : PrintJobStatus
+    data object Stopped : PrintJobStatus
+    data class Error(
+        val message: String,
+        val isConnectionLost: Boolean = false,
+        val isPrinterMissing: Boolean = false,
+        val isPermissionMissing: Boolean = false
+    ) : PrintJobStatus
+}
+
+/**
+ * Abstraction over a single-use thermal printer stream so job isolation,
+ * zero accumulation, and non-overlapping lock semantics can be verified in JVM tests.
+ */
+interface EscPosConnection : AutoCloseable {
+    fun writeChunk(data: ByteArray, offset: Int, count: Int)
+    fun flush()
+}
+
+interface EscPosTransport {
+    fun openConnection(deviceAddress: String): EscPosConnection
+}
+
+/**
+ * Pure job runner enforcing:
+ * - Global single-job Mutex + AtomicBoolean duplicate-tap guard
+ * - Brand-new connection & stream per job (never reused)
+ * - Small chunk pacing so small thermal printer buffers never drop bytes
+ * - Drain delay before closing so printers finish parsing the last GS v 0 band
+ * - Zero partial retries on error
+ */
+class ThermalPrintJobRunner(
+    private val transport: EscPosTransport,
+    private val chunkSize: Int = 256,
+    private val defaultPacingMs: Long = 14L,
+    private val drainBeforeCloseMs: Long = 450L,
+    private val postCloseCooldownMs: Long = 350L
+) {
+    private val jobMutex = Mutex()
+    private val isActive = AtomicBoolean(false)
+    private val stopRequested = AtomicBoolean(false)
+    private val jobCounter = AtomicLong(0L)
+    private val lastJobAborted = AtomicBoolean(false)
+
+    @Volatile
+    private var activeConnection: EscPosConnection? = null
+
+    val isBusy: Boolean get() = isActive.get()
+
+    fun requestStop() {
+        stopRequested.set(true)
+        runCatching { activeConnection?.close() }
+    }
+
+    suspend fun sendJob(
+        deviceAddress: String,
+        payloadBuilder: () -> ByteArray,
+        pacingMs: Long = defaultPacingMs,
+        onConnecting: () -> Unit = {},
+        onProgress: (Float) -> Unit = {}
+    ): ThermalPrintResult = withContext(Dispatchers.IO) {
+        if (!jobMutex.tryLock()) {
+            return@withContext ThermalPrintResult.Error("توجد عملية طباعة جارية بالفعل")
+        }
+        if (!isActive.compareAndSet(false, true)) {
+            jobMutex.unlock()
+            return@withContext ThermalPrintResult.Error("توجد عملية طباعة جارية بالفعل")
+        }
+
+        stopRequested.set(false)
+        var connection: EscPosConnection? = null
+        val jobId = jobCounter.incrementAndGet()
+
+        try {
+            // Build a brand-new, clean ByteArray for this job only
+            val bytes = payloadBuilder()
+            if (bytes.isEmpty()) {
+                return@withContext ThermalPrintResult.Error("لا يوجد محتوى للطباعة في النطاق المحدد")
+            }
+
+            // Extra settle delay if the previous job ended abnormally or was aborted mid-raster
+            if (lastJobAborted.getAndSet(false) && postCloseCooldownMs > 0L) {
+                delay(postCloseCooldownMs * 2)
+            }
+
+            onConnecting()
+            connection = transport.openConnection(deviceAddress)
+            activeConnection = connection
+
+            if (stopRequested.get()) {
+                lastJobAborted.set(true)
+                return@withContext ThermalPrintResult.Stopped
+            }
+
+            val total = bytes.size
+            var offset = 0
+            while (offset < total) {
+                if (stopRequested.get()) {
+                    lastJobAborted.set(true)
+                    return@withContext ThermalPrintResult.Stopped
+                }
+                val count = minOf(chunkSize, total - offset)
+                connection.writeChunk(bytes, offset, count)
+                offset += count
+                onProgress(offset.toFloat() / total.toFloat())
+                if (offset < total && pacingMs > 0L) {
+                    delay(pacingMs)
+                }
+            }
+
+            connection.flush()
+            // Allow BT RFCOMM stack and printer firmware to finish draining the final band
+            // before tearing down the socket (prevents truncating GS v 0 and corrupting the next job!)
+            if (drainBeforeCloseMs > 0L && !stopRequested.get()) {
+                delay(drainBeforeCloseMs)
+            }
+
+            ThermalPrintResult.Success(jobId)
+        } catch (ioe: IOException) {
+            lastJobAborted.set(true)
+            if (stopRequested.get()) {
+                ThermalPrintResult.Stopped
+            } else {
+                ThermalPrintResult.Error(
+                    message = ioe.localizedMessage?.takeIf { it.isNotBlank() }
+                        ?: "فقد الاتصال بالطابعة — تحقق من تشغيلها ثم أعد المحاولة",
+                    isConnectionLost = true
+                )
+            }
+        } catch (se: SecurityException) {
+            lastJobAborted.set(true)
+            ThermalPrintResult.Error(
+                message = "تم رفض إذن البلوتوث",
+                isPermissionMissing = true
+            )
+        } catch (t: Throwable) {
+            lastJobAborted.set(true)
+            ThermalPrintResult.Error(
+                message = t.localizedMessage?.takeIf { it.isNotBlank() } ?: "تعذّر إرسال مهمة الطباعة",
+                isConnectionLost = true
+            )
+        } finally {
+            runCatching { connection?.close() }
+            activeConnection = null
+            stopRequested.set(false)
+            if (postCloseCooldownMs > 0L) {
+                delay(postCloseCooldownMs)
+            }
+            isActive.set(false)
+            jobMutex.unlock()
+        }
+    }
+}
+
+private class BluetoothEscPosConnection(
+    private val socket: BluetoothSocket,
+    private val output: OutputStream
+) : EscPosConnection {
+    override fun writeChunk(data: ByteArray, offset: Int, count: Int) {
+        output.write(data, offset, count)
+    }
+
+    override fun flush() {
+        output.flush()
+    }
+
+    override fun close() {
+        runCatching { output.flush() }
+        runCatching { output.close() }
+        runCatching { socket.close() }
+    }
+}
+
+/**
+ * Process-wide singleton Bluetooth SPP ESC/POS client shared between the Editor one-tap
+ * print action and ThermalPrintScreen so two jobs can NEVER collide on the same printer.
+ */
 class ThermalPrinterClient(private val context: Context) {
 
     private val sppUuid: UUID = UUID.fromString("00001101-0000-1000-8000-00805F9B34FB")
-    private val isPrintingGuard = AtomicBoolean(false)
-    private val stopRequested = AtomicBoolean(false)
 
-    @Volatile
-    private var activeSocket: BluetoothSocket? = null
+    private val _status = MutableStateFlow<PrintJobStatus>(PrintJobStatus.Idle)
+    val status: StateFlow<PrintJobStatus> = _status.asStateFlow()
+
+    @SuppressLint("MissingPermission")
+    private val bluetoothTransport = object : EscPosTransport {
+        override fun openConnection(deviceAddress: String): EscPosConnection {
+            val adapter = bluetoothAdapter()
+                ?: throw IOException("الجهاز لا يدعم البلوتوث")
+            if (!adapter.isEnabled) {
+                throw IOException("يرجى تشغيل البلوتوث أولاً")
+            }
+            val device = adapter.getRemoteDevice(deviceAddress)
+            val socket = device.createRfcommSocketToServiceRecord(sppUuid)
+            runCatching { adapter.cancelDiscovery() }
+            try {
+                socket.connect()
+                val out = socket.outputStream
+                return BluetoothEscPosConnection(socket, out)
+            } catch (e: Exception) {
+                runCatching { socket.close() }
+                throw e
+            }
+        }
+    }
+
+    private val jobRunner = ThermalPrintJobRunner(
+        transport = bluetoothTransport,
+        chunkSize = 256,
+        defaultPacingMs = 14L,
+        drainBeforeCloseMs = 450L,
+        postCloseCooldownMs = 350L
+    )
+
+    val isPrinting: Boolean get() = jobRunner.isBusy
 
     fun hasBluetoothPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -71,71 +295,106 @@ class ThermalPrinterClient(private val context: Context) {
         }.getOrDefault(emptyList())
     }
 
-    fun requestStop() {
-        stopRequested.set(true)
-        runCatching { activeSocket?.close() }
+    fun isPrinterPaired(address: String): Boolean {
+        if (address.isBlank()) return false
+        return listPairedPrinters().any { it.address.equals(address, ignoreCase = true) }
     }
 
-    @SuppressLint("MissingPermission")
-    suspend fun printBytes(
+    fun requestStop() {
+        jobRunner.requestStop()
+    }
+
+    fun clearStatus() {
+        if (!jobRunner.isBusy) {
+            _status.value = PrintJobStatus.Idle
+        }
+    }
+
+    suspend fun printIsolatedPayload(
+        printerName: String,
         deviceAddress: String,
-        escPosBytes: ByteArray,
-        onStatusChanged: (String) -> Unit
-    ): ThermalPrintResult = withContext(Dispatchers.IO) {
-        if (!isPrintingGuard.compareAndSet(false, true)) {
-            return@withContext ThermalPrintResult.Error("توجد عملية طباعة جارية بالفعل")
+        pacingMs: Long,
+        buildPayload: () -> ThermalPrintPayload
+    ): ThermalPrintResult {
+        if (!hasBluetoothPermission()) {
+            val err = ThermalPrintResult.Error(
+                message = "يرجى منح إذن الاتصال بالبلوتوث",
+                isPermissionMissing = true
+            )
+            _status.value = PrintJobStatus.Error(err.message, isPermissionMissing = true)
+            return err
         }
-        stopRequested.set(false)
-        var socket: BluetoothSocket? = null
-        try {
-            if (!hasBluetoothPermission()) {
-                return@withContext ThermalPrintResult.Error("يرجى منح إذن الاتصال بالبلوتوث")
-            }
-            val adapter = bluetoothAdapter()
-                ?: return@withContext ThermalPrintResult.Error("الجهاز لا يدعم البلوتوث")
-            if (!adapter.isEnabled) {
-                return@withContext ThermalPrintResult.Error("يرجى تشغيل البلوتوث أولاً")
-            }
+        val adapter = bluetoothAdapter()
+        if (adapter == null) {
+            val err = ThermalPrintResult.Error("الجهاز لا يدعم البلوتوث")
+            _status.value = PrintJobStatus.Error(err.message)
+            return err
+        }
+        if (!adapter.isEnabled) {
+            val err = ThermalPrintResult.Error(
+                message = "البلوتوث متوقف — شغّل البلوتوث لإعادة الاتصال بالطابعة",
+                isConnectionLost = true
+            )
+            _status.value = PrintJobStatus.Error(err.message, isConnectionLost = true)
+            return err
+        }
+        if (!isPrinterPaired(deviceAddress)) {
+            val err = ThermalPrintResult.Error(
+                message = "الطابعة المحفوظة ($printerName) غير متاحة أو تم إلغاء اقترانها",
+                isPrinterMissing = true
+            )
+            _status.value = PrintJobStatus.Error(err.message, isPrinterMissing = true)
+            return err
+        }
 
-            onStatusChanged("جاري الاتصال بالطابعة…")
-            val device = adapter.getRemoteDevice(deviceAddress)
-            socket = device.createRfcommSocketToServiceRecord(sppUuid)
-            activeSocket = socket
-            runCatching { adapter.cancelDiscovery() }
-            socket.connect()
+        _status.value = PrintJobStatus.Preparing
+        var renderedLines = 0
+        var renderedLengthMm = 0f
+        var emptyPayload = false
 
-            if (stopRequested.get()) {
-                return@withContext ThermalPrintResult.Stopped
+        val result = jobRunner.sendJob(
+            deviceAddress = deviceAddress,
+            pacingMs = pacingMs,
+            payloadBuilder = {
+                val payload = buildPayload()
+                renderedLines = payload.linesCount
+                renderedLengthMm = payload.estimatedLengthMm
+                emptyPayload = payload.isEmpty
+                payload.escPosBytes
+            },
+            onConnecting = {
+                _status.value = PrintJobStatus.Connecting(printerName)
+            },
+            onProgress = { progress ->
+                _status.value = PrintJobStatus.Sending(progress)
             }
+        )
 
-            onStatusChanged("جاري إرسال البيانات للطابعة…")
-            val output = socket.outputStream
-            val chunkSize = 512
-            var offset = 0
-            while (offset < escPosBytes.size) {
-                if (stopRequested.get()) {
-                    return@withContext ThermalPrintResult.Stopped
+        when (result) {
+            is ThermalPrintResult.Success -> {
+                _status.value = PrintJobStatus.Success(
+                    jobId = result.jobId,
+                    linesCount = renderedLines,
+                    lengthMm = renderedLengthMm
+                )
+            }
+            ThermalPrintResult.Stopped -> {
+                _status.value = PrintJobStatus.Stopped
+            }
+            is ThermalPrintResult.Error -> {
+                val finalMessage = if (emptyPayload) {
+                    "لا توجد كتابة في الصفحة الحالية — لن تُرسل صفحة فارغة"
+                } else {
+                    result.message
                 }
-                val count = minOf(chunkSize, escPosBytes.size - offset)
-                output.write(escPosBytes, offset, count)
-                offset += count
+                _status.value = PrintJobStatus.Error(
+                    message = finalMessage,
+                    isConnectionLost = result.isConnectionLost,
+                    isPrinterMissing = result.isPrinterMissing,
+                    isPermissionMissing = result.isPermissionMissing
+                )
             }
-            output.flush()
-            onStatusChanged("تمت الطباعة بنجاح")
-            ThermalPrintResult.Success
-        } catch (ioe: IOException) {
-            if (stopRequested.get()) {
-                ThermalPrintResult.Stopped
-            } else {
-                ThermalPrintResult.Error(ioe.localizedMessage ?: "تعذّر الاتصال بالطابعة")
-            }
-        } catch (se: SecurityException) {
-            ThermalPrintResult.Error("تم رفض إذن البلوتوث")
-        } finally {
-            runCatching { socket?.close() }
-            activeSocket = null
-            isPrintingGuard.set(false)
-            stopRequested.set(false)
         }
+        return result
     }
 }

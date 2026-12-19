@@ -3,14 +3,18 @@ package com.example.data
 import android.content.Context
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
+import com.example.model.ThermalConnectionType
+import com.example.model.ThermalPrinterSettings
 import com.example.model.WritingDirection
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -28,6 +32,25 @@ class SettingsRepository(private val context: Context) {
         val LINE_HEIGHT_SCALE = floatPreferencesKey("line_height_scale")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
+
+        // Persistent thermal printer & print configuration keys
+        val THERMAL_PRINTER_NAME = stringPreferencesKey("thermal_printer_name")
+        val THERMAL_PRINTER_ADDRESS = stringPreferencesKey("thermal_printer_address")
+        val THERMAL_CONNECTION_TYPE = stringPreferencesKey("thermal_connection_type")
+        val THERMAL_PAPER_WIDTH_MM = intPreferencesKey("thermal_paper_width_mm")
+        val THERMAL_DENSITY = intPreferencesKey("thermal_density")
+        val THERMAL_SPEED = intPreferencesKey("thermal_speed")
+        val THERMAL_TEXT_SCALE = floatPreferencesKey("thermal_text_scale")
+        val THERMAL_LINE_SPACING_SCALE = floatPreferencesKey("thermal_line_spacing_scale")
+        val THERMAL_MARGIN_DOTS = intPreferencesKey("thermal_margin_dots")
+        val THERMAL_FEED_DOTS = intPreferencesKey("thermal_feed_dots")
+        val THERMAL_ECONOMIC_MODE = booleanPreferencesKey("thermal_economic_mode")
+        val THERMAL_SHOW_GUIDELINES = booleanPreferencesKey("thermal_show_guidelines")
+        val THERMAL_BLACK_ONLY = booleanPreferencesKey("thermal_black_only")
+        val THERMAL_MINIMAL_TEAR = booleanPreferencesKey("thermal_minimal_tear")
+        val THERMAL_ARABIC_RASTER = booleanPreferencesKey("thermal_arabic_raster")
+        val THERMAL_DIRECTION_HINT = stringPreferencesKey("thermal_direction_hint")
+        val THERMAL_LAST_SUCCESS_SUMMARY = stringPreferencesKey("thermal_last_success_summary")
     }
 
     val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
@@ -48,6 +71,31 @@ class SettingsRepository(private val context: Context) {
             appLanguage = prefs[Keys.APP_LANGUAGE]
                 ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
                 ?: AppLanguage.ARABIC
+        )
+    }
+
+    val thermalSettingsFlow: Flow<ThermalPrinterSettings> = context.settingsDataStore.data.map { prefs ->
+        ThermalPrinterSettings(
+            savedPrinterName = prefs[Keys.THERMAL_PRINTER_NAME].orEmpty(),
+            savedPrinterAddress = prefs[Keys.THERMAL_PRINTER_ADDRESS].orEmpty(),
+            connectionType = prefs[Keys.THERMAL_CONNECTION_TYPE]
+                ?: ThermalConnectionType.BLUETOOTH_SPP.name,
+            paperWidthMm = if (prefs[Keys.THERMAL_PAPER_WIDTH_MM] == 80) 80 else 58,
+            printDensity = (prefs[Keys.THERMAL_DENSITY] ?: 3).coerceIn(1, 5),
+            printSpeed = (prefs[Keys.THERMAL_SPEED] ?: 2).coerceIn(1, 3),
+            textScale = (prefs[Keys.THERMAL_TEXT_SCALE] ?: 0.86f).coerceIn(0.60f, 1.25f),
+            lineSpacingScale = (prefs[Keys.THERMAL_LINE_SPACING_SCALE] ?: 0.82f).coerceIn(0.65f, 1.25f),
+            horizontalMarginDots = (prefs[Keys.THERMAL_MARGIN_DOTS] ?: 8).coerceIn(0, 32),
+            feedDotsAfterPrint = (prefs[Keys.THERMAL_FEED_DOTS] ?: 0).coerceIn(0, 80),
+            economicMode = prefs[Keys.THERMAL_ECONOMIC_MODE] ?: true,
+            showGuidelines = prefs[Keys.THERMAL_SHOW_GUIDELINES] ?: false,
+            monochromeBlackOnly = prefs[Keys.THERMAL_BLACK_ONLY] ?: true,
+            minimalTearFeed = prefs[Keys.THERMAL_MINIMAL_TEAR] ?: false,
+            arabicRasterMode = prefs[Keys.THERMAL_ARABIC_RASTER] ?: true,
+            directionHint = prefs[Keys.THERMAL_DIRECTION_HINT]
+                ?.let { runCatching { WritingDirection.valueOf(it) }.getOrNull() }
+                ?: WritingDirection.RTL,
+            lastSuccessfulSummary = prefs[Keys.THERMAL_LAST_SUCCESS_SUMMARY].orEmpty()
         )
     }
 
@@ -81,5 +129,49 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAppLanguage(language: AppLanguage) {
         context.settingsDataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun saveThermalPrinter(
+        name: String,
+        address: String,
+        connectionType: String = ThermalConnectionType.BLUETOOTH_SPP.name
+    ) {
+        context.settingsDataStore.edit {
+            it[Keys.THERMAL_PRINTER_NAME] = name.trim()
+            it[Keys.THERMAL_PRINTER_ADDRESS] = address.trim()
+            it[Keys.THERMAL_CONNECTION_TYPE] = connectionType
+        }
+    }
+
+    suspend fun saveThermalSettings(settings: ThermalPrinterSettings) {
+        context.settingsDataStore.edit {
+            if (settings.savedPrinterAddress.isNotBlank()) {
+                it[Keys.THERMAL_PRINTER_NAME] = settings.savedPrinterName.trim()
+                it[Keys.THERMAL_PRINTER_ADDRESS] = settings.savedPrinterAddress.trim()
+                it[Keys.THERMAL_CONNECTION_TYPE] = settings.connectionType
+            }
+            it[Keys.THERMAL_PAPER_WIDTH_MM] = if (settings.paperWidthMm == 80) 80 else 58
+            it[Keys.THERMAL_DENSITY] = settings.printDensity.coerceIn(1, 5)
+            it[Keys.THERMAL_SPEED] = settings.printSpeed.coerceIn(1, 3)
+            it[Keys.THERMAL_TEXT_SCALE] = settings.textScale.coerceIn(0.60f, 1.25f)
+            it[Keys.THERMAL_LINE_SPACING_SCALE] = settings.lineSpacingScale.coerceIn(0.65f, 1.25f)
+            it[Keys.THERMAL_MARGIN_DOTS] = settings.horizontalMarginDots.coerceIn(0, 32)
+            it[Keys.THERMAL_FEED_DOTS] = settings.feedDotsAfterPrint.coerceIn(0, 80)
+            it[Keys.THERMAL_ECONOMIC_MODE] = settings.economicMode
+            it[Keys.THERMAL_SHOW_GUIDELINES] = settings.showGuidelines
+            it[Keys.THERMAL_BLACK_ONLY] = settings.monochromeBlackOnly
+            it[Keys.THERMAL_MINIMAL_TEAR] = settings.minimalTearFeed
+            it[Keys.THERMAL_ARABIC_RASTER] = true
+            it[Keys.THERMAL_DIRECTION_HINT] = settings.directionHint.name
+            if (settings.lastSuccessfulSummary.isNotBlank()) {
+                it[Keys.THERMAL_LAST_SUCCESS_SUMMARY] = settings.lastSuccessfulSummary
+            }
+        }
+    }
+
+    suspend fun recordLastSuccessfulPrint(summary: String) {
+        context.settingsDataStore.edit {
+            it[Keys.THERMAL_LAST_SUCCESS_SUMMARY] = summary
+        }
     }
 }

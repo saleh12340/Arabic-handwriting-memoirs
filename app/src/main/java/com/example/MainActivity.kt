@@ -70,6 +70,7 @@ fun InkLiftAppRoot() {
         factory = MainViewModel.Factory(app.notebookRepository, app.settingsRepository)
     )
     val settings by mainViewModel.settings.collectAsStateWithLifecycle()
+    val thermalSettings by mainViewModel.thermalSettings.collectAsStateWithLifecycle()
     val homeState by mainViewModel.homeUiState.collectAsStateWithLifecycle()
 
     val isArabic = settings.appLanguage == AppLanguage.ARABIC
@@ -135,10 +136,13 @@ fun InkLiftAppRoot() {
                     EditorScreen(
                         state = editorState,
                         settings = settings,
+                        thermalSettings = thermalSettings,
+                        printerClient = app.thermalPrinterClient,
                         viewModel = editorViewModel,
                         onOpenThermalPrint = { selectedLines ->
                             navController.navigate(NavRoutes.thermalRoute(noteId, selectedLines))
                         },
+                        onRecordSuccessfulPrint = mainViewModel::recordLastSuccessfulPrint,
                         onBack = { navController.popBackStack() }
                     )
                 }
@@ -179,6 +183,11 @@ fun InkLiftAppRoot() {
                             notebook = notebook,
                             initialSelectedLines = selectedLines,
                             settings = settings,
+                            thermalSettings = thermalSettings,
+                            printerClient = app.thermalPrinterClient,
+                            onSavePrinter = mainViewModel::saveThermalPrinter,
+                            onSaveThermalSettings = mainViewModel::saveThermalSettings,
+                            onRecordSuccessfulPrint = mainViewModel::recordLastSuccessfulPrint,
                             onBack = { navController.popBackStack() }
                         )
                     } else {

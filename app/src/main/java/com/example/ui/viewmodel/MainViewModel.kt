@@ -11,6 +11,7 @@ import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
+import com.example.model.ThermalPrinterSettings
 import com.example.model.WritingDirection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,6 +40,13 @@ class MainViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(5000),
             initialValue = AppSettings()
+        )
+
+    val thermalSettings: StateFlow<ThermalPrinterSettings> = settingsRepository.thermalSettingsFlow
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5000),
+            initialValue = ThermalPrinterSettings()
         )
 
     val homeUiState: StateFlow<HomeUiState> = combine(
@@ -116,6 +124,18 @@ class MainViewModel(
 
     fun setAppLanguage(language: AppLanguage) {
         viewModelScope.launch { settingsRepository.setAppLanguage(language) }
+    }
+
+    fun saveThermalPrinter(name: String, address: String) {
+        viewModelScope.launch { settingsRepository.saveThermalPrinter(name, address) }
+    }
+
+    fun saveThermalSettings(updated: ThermalPrinterSettings) {
+        viewModelScope.launch { settingsRepository.saveThermalSettings(updated) }
+    }
+
+    fun recordLastSuccessfulPrint(summary: String) {
+        viewModelScope.launch { settingsRepository.recordLastSuccessfulPrint(summary) }
     }
 
     class Factory(

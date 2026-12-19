@@ -35,6 +35,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Bluetooth
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Share
@@ -51,6 +52,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -75,9 +77,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.engine.NotebookExporter
 import com.example.engine.NotebookLayoutEngine
 import com.example.engine.PairedPrinterDevice
+import com.example.engine.PrintJobStatus
 import com.example.engine.ThermalPaperWidth
 import com.example.engine.ThermalPrintEngine
 import com.example.engine.ThermalPrintMode
@@ -88,10 +92,14 @@ import com.example.engine.ThermalRenderResult
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
 import com.example.model.Notebook
+import com.example.model.ThermalPrinterSettings
 import com.example.ui.theme.LocalAppStrings
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -99,16 +107,20 @@ fun ThermalPrintScreen(
     notebook: Notebook,
     initialSelectedLines: Set<Int>,
     settings: AppSettings,
+    thermalSettings: ThermalPrinterSettings,
+    printerClient: ThermalPrinterClient,
+    onSavePrinter: (String, String) -> Unit,
+    onSaveThermalSettings: (ThermalPrinterSettings) -> Unit,
+    onRecordSuccessfulPrint: (String) -> Unit,
     onBack: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
-    val printerClient = remember { ThermalPrinterClient(context) }
+    val printStatus by printerClient.status.collectAsStateWithLifecycle()
 
     var hasBtPermission by remember { mutableStateOf(printerClient.hasBluetoothPermission()) }
     var pairedPrinters by remember { mutableStateOf(printerClient.listPairedPrinters()) }
-    var selectedPrinter by remember { mutableStateOf<PairedPrinterDevice?>(pairedPrinters.firstOrNull()) }
 
     val layoutSummary = remember(notebook.tokens, notebook.direction, settings) {
         NotebookLayoutEngine.layoutTokens(
@@ -131,11 +143,10 @@ fun ThermalPrintScreen(
     }
     val totalPages = layoutSummary.totalPages
 
-    var paperWidth by remember { mutableStateOf(ThermalPaperWidth.MM_58) }
     var printMode by remember {
         mutableStateOf(
             if (initialSelectedLines.isNotEmpty()) ThermalPrintMode.SELECTED_LINES
-            else ThermalPrintMode.CURRENT_NOTE
+            else ThermalPrintMode.FULL_PAGE
         )
     }
     var customSelectedLines by remember(initialSelectedLines, nonEmptyLines) {
@@ -147,15 +158,19 @@ fun ThermalPrintScreen(
     var targetPageIndex by remember(totalPages) {
         mutableIntStateOf((totalPages - 1).coerceAtLeast(0))
     }
-    var economicMode by remember { mutableStateOf(true) }
-    var showGuidelines by remember { mutableStateOf(false) }
-    var monochromeBlackOnly by remember { mutableStateOf(true) }
-    var minimalTearFeed by remember { mutableStateOf(false) }
+
+    // Active printer prefers the persistently saved printer; never clears saved printer on disconnect
+    val savedAddress = thermalSettings.savedPrinterAddress
+    val savedPrinterName = thermalSettings.savedPrinterName.ifBlank { savedAddress }
+    val savedPrinterIsCurrentlyPaired = remember(pairedPrinters, savedAddress) {
+        savedAddress.isNotBlank() && pairedPrinters.any { it.address.equals(savedAddress, ignoreCase = true) }
+    }
+    val selectedPrinter: PairedPrinterDevice? = remember(pairedPrinters, savedAddress, savedPrinterName) {
+        pairedPrinters.firstOrNull { it.address.equals(savedAddress, ignoreCase = true) }
+            ?: if (savedAddress.isNotBlank()) PairedPrinterDevice(savedPrinterName, savedAddress) else null
+    }
 
     var previewResult by remember { mutableStateOf<ThermalRenderResult?>(null) }
-    var isPrinting by remember { mutableStateOf(false) }
-    var statusText by remember { mutableStateOf<String?>(null) }
-    var statusIsError by remember { mutableStateOf(false) }
 
     val btPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -163,33 +178,24 @@ fun ThermalPrintScreen(
         hasBtPermission = granted
         if (granted) {
             pairedPrinters = printerClient.listPairedPrinters()
-            selectedPrinter = pairedPrinters.firstOrNull()
+            if (!thermalSettings.hasSavedPrinter) {
+                pairedPrinters.firstOrNull()?.let { first ->
+                    onSavePrinter(first.name, first.address)
+                }
+            }
         }
     }
 
-    val printOptions = remember(
-        paperWidth,
-        printMode,
-        economicMode,
-        showGuidelines,
-        monochromeBlackOnly,
-        minimalTearFeed,
-        customSelectedLines,
-        targetPageIndex
-    ) {
-        ThermalPrintOptions(
-            paperWidth = paperWidth,
+    val printOptions = remember(thermalSettings, printMode, customSelectedLines, targetPageIndex) {
+        ThermalPrintOptions.fromSettings(
+            printerSettings = thermalSettings,
             mode = printMode,
-            economicMode = economicMode,
-            showGuidelines = showGuidelines,
-            monochromeBlackOnly = monochromeBlackOnly,
-            minimalTearFeed = minimalTearFeed,
             selectedLineIndices = customSelectedLines,
             targetPageIndex = targetPageIndex
         )
     }
 
-    // Re-render exact cropped thermal bitmap in the background whenever options change
+    // Preview-only bitmap (isolated completely from the print job path!)
     LaunchedEffect(notebook.tokens, notebook.direction, settings, printOptions) {
         val rendered = withContext(Dispatchers.Default) {
             val (slice, _) = ThermalPrintEngine.selectTokensToPrint(
@@ -212,9 +218,9 @@ fun ThermalPrintScreen(
         }
     }
 
+    // Only recycle our local UI preview bitmap; NEVER abort an active Bluetooth print on navigate back!
     DisposableEffect(Unit) {
         onDispose {
-            printerClient.requestStop()
             val bmp = previewResult?.bitmap
             if (bmp != null && !bmp.isRecycled) {
                 bmp.recycle()
@@ -223,6 +229,34 @@ fun ThermalPrintScreen(
     }
 
     val isArabic = settings.appLanguage == AppLanguage.ARABIC
+    val isPrinting = printStatus is PrintJobStatus.Preparing ||
+        printStatus is PrintJobStatus.Connecting ||
+        printStatus is PrintJobStatus.Sending
+
+    fun launchIsolatedPrint() {
+        val printer = selectedPrinter ?: return
+        if (isPrinting || previewResult?.isEmpty == true) return
+        val snapshotOptions = printOptions.copy()
+        val snapshotSettings = thermalSettings.copy()
+        coroutineScope.launch(Dispatchers.Default) {
+            val result = printerClient.printIsolatedPayload(
+                printerName = printer.name,
+                deviceAddress = printer.address,
+                pacingMs = snapshotSettings.chunkPacingMs(),
+                buildPayload = {
+                    ThermalPrintEngine.buildIsolatedPrintPayload(
+                        notebook = notebook,
+                        appSettings = settings,
+                        options = snapshotOptions
+                    )
+                }
+            )
+            if (result is ThermalPrintResult.Success) {
+                val timeStr = SimpleDateFormat("HH:mm", Locale.US).format(Date())
+                onRecordSuccessfulPrint("${snapshotSettings.paperWidthMm}mm • $timeStr")
+            }
+        }
+    }
 
     Scaffold(
         contentWindowInsets = WindowInsets.safeDrawing,
@@ -268,11 +302,20 @@ fun ThermalPrintScreen(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 10.dp)
                 ) {
-                    statusText?.let { msg ->
+                    val statusMsg = when (val st = printStatus) {
+                        PrintJobStatus.Idle -> null
+                        PrintJobStatus.Preparing -> if (isArabic) "جاري تجهيز بيانات طباعة جديدة ونظيفة…" else "Preparing clean isolated print job…"
+                        is PrintJobStatus.Connecting -> if (isArabic) "جاري الاتصال بـ ${st.printerName}…" else "Connecting to ${st.printerName}…"
+                        is PrintJobStatus.Sending -> if (isArabic) "جاري الإرسال الآمن… ${(st.progress * 100).toInt()}%" else "Sending safely… ${(st.progress * 100).toInt()}%"
+                        is PrintJobStatus.Success -> strings.thermalQuickPrintSuccess(st.linesCount, st.lengthMm)
+                        PrintJobStatus.Stopped -> if (isArabic) "تم إيقاف الطباعة" else "Printing stopped"
+                        is PrintJobStatus.Error -> st.message
+                    }
+                    if (statusMsg != null) {
                         Text(
-                            text = msg,
+                            text = statusMsg,
                             style = MaterialTheme.typography.labelMedium,
-                            color = if (statusIsError) {
+                            color = if (printStatus is PrintJobStatus.Error) {
                                 MaterialTheme.colorScheme.error
                             } else {
                                 MaterialTheme.colorScheme.primary
@@ -304,7 +347,7 @@ fun ThermalPrintScreen(
                             OutlinedButton(
                                 onClick = {
                                     val bmp = previewResult?.bitmap ?: return@OutlinedButton
-                                    if (previewResult?.isEmpty == true) return@OutlinedButton
+                                    if (previewResult?.isEmpty == true || bmp.isRecycled) return@OutlinedButton
                                     coroutineScope.launch {
                                         NotebookExporter.shareThermalBitmap(
                                             context = context,
@@ -324,47 +367,7 @@ fun ThermalPrintScreen(
                             }
 
                             Button(
-                                onClick = {
-                                    val currentPreview = previewResult ?: return@Button
-                                    if (currentPreview.isEmpty || isPrinting) return@Button
-                                    val printer = selectedPrinter
-                                    if (printer == null) {
-                                        statusText = strings.thermalNoPrinters
-                                        statusIsError = true
-                                        return@Button
-                                    }
-                                    isPrinting = true
-                                    statusIsError = false
-                                    coroutineScope.launch {
-                                        val bytes = withContext(Dispatchers.Default) {
-                                            ThermalPrintEngine.encodeEscPosRaster(
-                                                bitmap = currentPreview.bitmap,
-                                                minimalTearFeed = minimalTearFeed
-                                            )
-                                        }
-                                        when (val result = printerClient.printBytes(
-                                            deviceAddress = printer.address,
-                                            escPosBytes = bytes,
-                                            onStatusChanged = { s ->
-                                                coroutineScope.launch { statusText = s }
-                                            }
-                                        )) {
-                                            ThermalPrintResult.Success -> {
-                                                statusIsError = false
-                                                statusText = if (isArabic) "تم إرسال الطباعة بنجاح" else "Sent to printer"
-                                            }
-                                            ThermalPrintResult.Stopped -> {
-                                                statusIsError = false
-                                                statusText = if (isArabic) "تم إيقاف الطباعة" else "Printing stopped"
-                                            }
-                                            is ThermalPrintResult.Error -> {
-                                                statusIsError = true
-                                                statusText = result.message
-                                            }
-                                        }
-                                        isPrinting = false
-                                    }
-                                },
+                                onClick = { launchIsolatedPrint() },
                                 enabled = !isPrinting && previewResult?.isEmpty == false && selectedPrinter != null,
                                 modifier = Modifier
                                     .weight(1f)
@@ -373,7 +376,10 @@ fun ThermalPrintScreen(
                             ) {
                                 Icon(Icons.Rounded.Print, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(strings.thermalPrintButton, maxLines = 1)
+                                Text(
+                                    text = if (printStatus is PrintJobStatus.Error) strings.thermalReconnect else strings.thermalPrintButton,
+                                    maxLines = 1
+                                )
                             }
                         }
                     }
@@ -395,7 +401,7 @@ fun ThermalPrintScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 14.dp, vertical = 12.dp)
             ) {
-                // 1. Printer selection
+                // 1. Saved Printer & Bluetooth Selection (auto-persisted!)
                 ElevatedCard(
                     shape = MaterialTheme.shapes.large,
                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
@@ -423,12 +429,64 @@ fun ThermalPrintScreen(
                                 onClick = {
                                     hasBtPermission = printerClient.hasBluetoothPermission()
                                     pairedPrinters = printerClient.listPairedPrinters()
-                                    if (selectedPrinter == null) {
-                                        selectedPrinter = pairedPrinters.firstOrNull()
-                                    }
                                 }
                             ) {
                                 Icon(Icons.Rounded.Refresh, contentDescription = "Refresh printers")
+                            }
+                        }
+
+                        if (thermalSettings.hasSavedPrinter) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (savedPrinterIsCurrentlyPaired) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                                } else {
+                                    MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.7f)
+                                },
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Icon(
+                                            Icons.Rounded.CheckCircle,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(16.dp),
+                                            tint = if (savedPrinterIsCurrentlyPaired) {
+                                                MaterialTheme.colorScheme.onPrimaryContainer
+                                            } else {
+                                                MaterialTheme.colorScheme.onErrorContainer
+                                            }
+                                        )
+                                        Text(
+                                            text = "${strings.thermalSavedBadge}: $savedPrinterName",
+                                            style = MaterialTheme.typography.labelMedium
+                                        )
+                                    }
+                                    if (thermalSettings.lastSuccessfulSummary.isNotBlank()) {
+                                        Text(
+                                            text = "${strings.thermalLastSuccessLabel}: ${thermalSettings.lastSuccessfulSummary}",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (!savedPrinterIsCurrentlyPaired) {
+                                        Text(
+                                            text = if (isArabic) {
+                                                "الطابعة المحفوظة غير متصلة حالياً — لن تُحذف إعداداتك، يمكنك إعادة التوصيل أو اختيار طابعة بديلة."
+                                            } else {
+                                                "Saved printer is offline — your settings are kept. Reconnect or pick a replacement."
+                                            },
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onErrorContainer
+                                        )
+                                    }
+                                }
                             }
                         }
 
@@ -463,10 +521,10 @@ fun ThermalPrintScreen(
                                 verticalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
                                 pairedPrinters.forEach { device ->
-                                    val active = device.address == selectedPrinter?.address
+                                    val active = device.address.equals(savedAddress, ignoreCase = true)
                                     FilterChip(
                                         selected = active,
-                                        onClick = { selectedPrinter = device },
+                                        onClick = { onSavePrinter(device.name, device.address) },
                                         label = { Text(device.name) },
                                         leadingIcon = if (active) {
                                             { Icon(Icons.Rounded.CheckCircle, null, Modifier.size(16.dp)) }
@@ -493,8 +551,10 @@ fun ThermalPrintScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             ThermalPaperWidth.entries.forEach { w ->
                                 FilterChip(
-                                    selected = paperWidth == w,
-                                    onClick = { paperWidth = w },
+                                    selected = thermalSettings.paperWidthMm == w.mm,
+                                    onClick = {
+                                        onSaveThermalSettings(thermalSettings.copy(paperWidthMm = w.mm))
+                                    },
                                     label = { Text(w.labelAr) },
                                     modifier = Modifier
                                         .weight(1f)
@@ -587,41 +647,138 @@ fun ThermalPrintScreen(
                     }
                 }
 
-                // 3. Economic Print Options
+                // 3. Persistent Print Quality, Speed, Layout & Economic Options
                 ElevatedCard(
                     shape = MaterialTheme.shapes.large,
                     elevation = CardDefaults.elevatedCardElevation(defaultElevation = 1.dp),
                     colors = CardDefaults.elevatedCardColors(containerColor = MaterialTheme.colorScheme.surface)
                 ) {
                     Column(
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.padding(14.dp)
                     ) {
                         ThermalToggleRow(
                             title = strings.thermalEconomicMode,
                             subtitle = strings.thermalEconomicDesc,
-                            checked = economicMode,
-                            onCheckedChange = { economicMode = it },
+                            checked = thermalSettings.economicMode,
+                            onCheckedChange = {
+                                onSaveThermalSettings(thermalSettings.copy(economicMode = it))
+                            },
                             testTag = "toggle_economic_mode"
                         )
                         ThermalToggleRow(
                             title = strings.thermalBlackOnly,
-                            checked = monochromeBlackOnly,
-                            onCheckedChange = { monochromeBlackOnly = it },
+                            checked = thermalSettings.monochromeBlackOnly,
+                            onCheckedChange = {
+                                onSaveThermalSettings(thermalSettings.copy(monochromeBlackOnly = it))
+                            },
                             testTag = "toggle_black_only"
                         )
                         ThermalToggleRow(
                             title = strings.thermalShowGuidelines,
-                            checked = showGuidelines,
-                            onCheckedChange = { showGuidelines = it },
+                            checked = thermalSettings.showGuidelines,
+                            onCheckedChange = {
+                                onSaveThermalSettings(thermalSettings.copy(showGuidelines = it))
+                            },
                             testTag = "toggle_guidelines"
                         )
                         ThermalToggleRow(
                             title = strings.thermalMinimalTear,
-                            checked = minimalTearFeed,
-                            onCheckedChange = { minimalTearFeed = it },
+                            checked = thermalSettings.minimalTearFeed,
+                            onCheckedChange = {
+                                onSaveThermalSettings(thermalSettings.copy(minimalTearFeed = it))
+                            },
                             testTag = "toggle_minimal_tear"
                         )
+
+                        ThermalSliderRow(
+                            label = strings.thermalDensityLabel,
+                            valueText = "${thermalSettings.printDensity}/5",
+                            value = thermalSettings.printDensity.toFloat(),
+                            range = 1f..5f,
+                            steps = 3,
+                            onValueChange = {
+                                onSaveThermalSettings(thermalSettings.copy(printDensity = it.toInt().coerceIn(1, 5)))
+                            }
+                        )
+                        ThermalSliderRow(
+                            label = strings.thermalSpeedLabel,
+                            valueText = when (thermalSettings.printSpeed) {
+                                1 -> if (isArabic) "هادئة وآمنة" else "Safe slow"
+                                3 -> if (isArabic) "سريعة" else "Fast"
+                                else -> if (isArabic) "متوازنة" else "Balanced"
+                            },
+                            value = thermalSettings.printSpeed.toFloat(),
+                            range = 1f..3f,
+                            steps = 1,
+                            onValueChange = {
+                                onSaveThermalSettings(thermalSettings.copy(printSpeed = it.toInt().coerceIn(1, 3)))
+                            }
+                        )
+                        ThermalSliderRow(
+                            label = strings.thermalTextScaleLabel,
+                            valueText = String.format(Locale.US, "%.2fx", thermalSettings.textScale),
+                            value = thermalSettings.textScale,
+                            range = 0.60f..1.25f,
+                            steps = 12,
+                            onValueChange = {
+                                onSaveThermalSettings(thermalSettings.copy(textScale = (it * 20f).toInt() / 20f))
+                            }
+                        )
+                        ThermalSliderRow(
+                            label = strings.thermalLineSpacingLabel,
+                            valueText = String.format(Locale.US, "%.2fx", thermalSettings.lineSpacingScale),
+                            value = thermalSettings.lineSpacingScale,
+                            range = 0.65f..1.25f,
+                            steps = 11,
+                            onValueChange = {
+                                onSaveThermalSettings(thermalSettings.copy(lineSpacingScale = (it * 20f).toInt() / 20f))
+                            }
+                        )
+                        ThermalSliderRow(
+                            label = strings.thermalMarginsLabel,
+                            valueText = "${thermalSettings.horizontalMarginDots} px",
+                            value = thermalSettings.horizontalMarginDots.toFloat(),
+                            range = 0f..32f,
+                            steps = 7,
+                            onValueChange = {
+                                onSaveThermalSettings(thermalSettings.copy(horizontalMarginDots = it.toInt().coerceIn(0, 32)))
+                            }
+                        )
+                        ThermalSliderRow(
+                            label = strings.thermalFeedAfterPrintLabel,
+                            valueText = String.format(Locale.US, "%.1f mm", thermalSettings.feedDotsAfterPrint / 8f),
+                            value = thermalSettings.feedDotsAfterPrint.toFloat(),
+                            range = 0f..80f,
+                            steps = 7,
+                            onValueChange = {
+                                onSaveThermalSettings(thermalSettings.copy(feedDotsAfterPrint = it.toInt().coerceIn(0, 80)))
+                            }
+                        )
+
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.Top,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(10.dp)
+                            ) {
+                                Icon(
+                                    Icons.Rounded.Info,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = strings.thermalArabicRasterNote,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -657,7 +814,7 @@ fun ThermalPrintScreen(
                         }
 
                         val current = previewResult
-                        if (current == null || current.isEmpty) {
+                        if (current == null || current.isEmpty || current.bitmap.isRecycled) {
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
@@ -687,7 +844,7 @@ fun ThermalPrintScreen(
                                     contentDescription = strings.thermalPreviewLabel,
                                     contentScale = ContentScale.FillWidth,
                                     modifier = Modifier
-                                        .widthIn(max = if (paperWidth == ThermalPaperWidth.MM_58) 260.dp else 360.dp)
+                                        .widthIn(max = if (thermalSettings.paperWidthMm == 58) 260.dp else 360.dp)
                                         .fillMaxWidth()
                                         .heightIn(min = 24.dp)
                                         .background(Color.White)
@@ -734,6 +891,37 @@ private fun ThermalToggleRow(
             checked = checked,
             onCheckedChange = onCheckedChange,
             modifier = Modifier.testTag(testTag)
+        )
+    }
+}
+
+@Composable
+private fun ThermalSliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    steps: Int,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Text(text = label, style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = valueText,
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.primary
+            )
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            steps = steps
         )
     }
 }
