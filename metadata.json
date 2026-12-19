@@ -1,0 +1,6 @@
+{
+  "name": "InkLift",
+  "description": "Word-by-word handwriting notebook app with automatic vector word lifting, RTL/LTR support, and ruled paper styles.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
