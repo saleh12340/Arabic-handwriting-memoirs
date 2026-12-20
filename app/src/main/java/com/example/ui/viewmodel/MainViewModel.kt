@@ -9,6 +9,7 @@ import com.example.engine.SmartSearchEngine
 import com.example.engine.SmartSearchMatch
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
+import com.example.model.PaperRuleColor
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
 import com.example.model.ThermalPrinterSettings
@@ -106,6 +107,14 @@ class MainViewModel(
         viewModelScope.launch { settingsRepository.setPaperStyle(style) }
     }
 
+    fun setPaperRuleColor(ruleColor: PaperRuleColor) {
+        viewModelScope.launch { settingsRepository.setPaperRuleColor(ruleColor) }
+    }
+
+    fun setPaperWidthScale(scale: Float) {
+        viewModelScope.launch { settingsRepository.setPaperWidthScale(scale) }
+    }
+
     fun setWordSpacing(spacingDp: Float) {
         viewModelScope.launch { settingsRepository.setWordSpacing(spacingDp) }
     }
@@ -116,6 +125,14 @@ class MainViewModel(
 
     fun setLineHeightScale(scale: Float) {
         viewModelScope.launch { settingsRepository.setLineHeightScale(scale) }
+    }
+
+    fun setPadHeightFraction(fraction: Float) {
+        viewModelScope.launch { settingsRepository.setPadHeightFraction(fraction) }
+    }
+
+    fun setLineTouchBandScale(scale: Float) {
+        viewModelScope.launch { settingsRepository.setLineTouchBandScale(scale) }
     }
 
     fun setThemeMode(mode: ThemeMode) {

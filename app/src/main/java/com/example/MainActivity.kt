@@ -142,6 +142,9 @@ fun InkLiftAppRoot() {
                         onOpenThermalPrint = { selectedLines ->
                             navController.navigate(NavRoutes.thermalRoute(noteId, selectedLines))
                         },
+                        onOpenSettings = {
+                            navController.navigate(NavRoutes.ROUTE_SETTINGS)
+                        },
                         onRecordSuccessfulPrint = mainViewModel::recordLastSuccessfulPrint,
                         onBack = { navController.popBackStack() }
                     )
@@ -203,9 +206,13 @@ fun InkLiftAppRoot() {
                         onAutoLiftDelayChange = mainViewModel::setAutoLiftDelay,
                         onDefaultDirectionChange = mainViewModel::setDefaultDirection,
                         onPaperStyleChange = mainViewModel::setPaperStyle,
+                        onPaperRuleColorChange = mainViewModel::setPaperRuleColor,
+                        onPaperWidthScaleChange = mainViewModel::setPaperWidthScale,
                         onWordSpacingChange = mainViewModel::setWordSpacing,
                         onLiftedWordScaleChange = mainViewModel::setLiftedWordScale,
                         onLineHeightScaleChange = mainViewModel::setLineHeightScale,
+                        onPadHeightFractionChange = mainViewModel::setPadHeightFraction,
+                        onLineTouchBandScaleChange = mainViewModel::setLineTouchBandScale,
                         onThemeModeChange = mainViewModel::setThemeMode,
                         onAppLanguageChange = mainViewModel::setAppLanguage,
                         onBack = { navController.popBackStack() }

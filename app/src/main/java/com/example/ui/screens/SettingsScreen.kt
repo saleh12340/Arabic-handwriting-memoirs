@@ -49,6 +49,8 @@ import androidx.compose.ui.unit.dp
 import com.example.engine.PaperBackgroundRenderer
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
+import com.example.model.PaperRuleColor
+import com.example.model.PaperSizePreset
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
 import com.example.model.WordSizePreset
@@ -63,9 +65,13 @@ fun SettingsScreen(
     onAutoLiftDelayChange: (Float) -> Unit,
     onDefaultDirectionChange: (WritingDirection) -> Unit,
     onPaperStyleChange: (PaperStyle) -> Unit,
+    onPaperRuleColorChange: (PaperRuleColor) -> Unit = {},
+    onPaperWidthScaleChange: (Float) -> Unit = {},
     onWordSpacingChange: (Float) -> Unit,
     onLiftedWordScaleChange: (Float) -> Unit,
     onLineHeightScaleChange: (Float) -> Unit,
+    onPadHeightFractionChange: (Float) -> Unit = {},
+    onLineTouchBandScaleChange: (Float) -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit,
     onAppLanguageChange: (AppLanguage) -> Unit,
     onBack: () -> Unit
@@ -228,7 +234,8 @@ fun SettingsScreen(
                                         direction = settings.defaultDirection,
                                         lineHeightPx = 18.dp.toPx(),
                                         topPaddingPx = 8.dp.toPx(),
-                                        horizontalPaddingPx = 14.dp.toPx()
+                                        horizontalPaddingPx = 14.dp.toPx(),
+                                        ruleColorPreset = settings.paperRuleColor
                                     )
                                 }
                                 Spacer(modifier = Modifier.height(6.dp))
@@ -245,6 +252,81 @@ fun SettingsScreen(
                             }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = strings.settingsRuleColor,
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val isArabic = settings.appLanguage == AppLanguage.ARABIC
+                        PaperRuleColor.entries.forEach { preset ->
+                            val selected = preset == settings.paperRuleColor
+                            FilterChip(
+                                selected = selected,
+                                onClick = { onPaperRuleColorChange(preset) },
+                                label = {
+                                    Text(
+                                        text = if (isArabic) preset.labelAr else preset.labelEn,
+                                        maxLines = 1
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("rule_color_${preset.name}")
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.settingsPaperSize,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "${(settings.paperWidthScale * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = strings.settingsPaperSizeDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        val isArabic = settings.appLanguage == AppLanguage.ARABIC
+                        PaperSizePreset.entries.forEach { preset ->
+                            val isClose = kotlin.math.abs(settings.paperWidthScale - preset.widthScale) < 0.04f
+                            FilterChip(
+                                selected = isClose,
+                                onClick = { onPaperWidthScaleChange(preset.widthScale) },
+                                label = { Text(if (isArabic) preset.labelAr else preset.labelEn) },
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .testTag("paper_size_${preset.name}")
+                            )
+                        }
+                    }
+                    Slider(
+                        value = settings.paperWidthScale.coerceIn(0.68f, 0.96f),
+                        onValueChange = { onPaperWidthScaleChange((it * 50f).toInt() / 50f) },
+                        valueRange = 0.68f..0.96f,
+                        modifier = Modifier.testTag("paper_size_slider")
+                    )
                 }
 
                 // Spacing & Scale Sliders
@@ -344,6 +426,64 @@ fun SettingsScreen(
                         onValueChange = { onLineHeightScaleChange((it * 20f).toInt() / 20f) },
                         valueRange = 0.65f..1.35f,
                         modifier = Modifier.testTag("line_spacing_slider")
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.settingsPadHeight,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "${(settings.padHeightFraction * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = strings.settingsPadHeightDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = settings.padHeightFraction.coerceIn(0.24f, 0.38f),
+                        onValueChange = { onPadHeightFractionChange((it * 50f).toInt() / 50f) },
+                        valueRange = 0.24f..0.38f,
+                        modifier = Modifier.testTag("pad_height_slider")
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = strings.settingsLineTouchZone,
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        Text(
+                            text = "${(settings.lineTouchBandScale * 100).toInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Text(
+                        text = strings.settingsLineTouchZoneDesc,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Slider(
+                        value = settings.lineTouchBandScale.coerceIn(0.75f, 1.0f),
+                        onValueChange = { onLineTouchBandScaleChange((it * 20f).toInt() / 20f) },
+                        valueRange = 0.75f..1.0f,
+                        modifier = Modifier.testTag("line_touch_zone_slider")
                     )
                 }
 

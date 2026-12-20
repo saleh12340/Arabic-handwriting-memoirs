@@ -11,6 +11,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.example.model.AppLanguage
 import com.example.model.AppSettings
+import com.example.model.PaperRuleColor
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
 import com.example.model.ThermalConnectionType
@@ -27,9 +28,13 @@ class SettingsRepository(private val context: Context) {
         val AUTO_LIFT_DELAY = floatPreferencesKey("auto_lift_delay_sec")
         val DEFAULT_DIRECTION = stringPreferencesKey("default_direction")
         val PAPER_STYLE = stringPreferencesKey("paper_style")
+        val PAPER_RULE_COLOR = stringPreferencesKey("paper_rule_color")
+        val PAPER_WIDTH_SCALE = floatPreferencesKey("paper_width_scale")
         val WORD_SPACING = floatPreferencesKey("word_spacing_dp")
         val LIFTED_WORD_SCALE = floatPreferencesKey("lifted_word_scale")
         val LINE_HEIGHT_SCALE = floatPreferencesKey("line_height_scale")
+        val PAD_HEIGHT_FRACTION = floatPreferencesKey("pad_height_fraction")
+        val LINE_TOUCH_BAND_SCALE = floatPreferencesKey("line_touch_band_scale")
         val THEME_MODE = stringPreferencesKey("theme_mode")
         val APP_LANGUAGE = stringPreferencesKey("app_language")
 
@@ -62,9 +67,15 @@ class SettingsRepository(private val context: Context) {
             paperStyle = prefs[Keys.PAPER_STYLE]
                 ?.let { runCatching { PaperStyle.valueOf(it) }.getOrNull() }
                 ?: PaperStyle.NARROW_RULED,
-            wordSpacingDp = (prefs[Keys.WORD_SPACING] ?: 9f).coerceIn(4f, 28f),
-            liftedWordScale = (prefs[Keys.LIFTED_WORD_SCALE] ?: 0.78f).coerceIn(0.55f, 1.4f),
-            lineHeightScale = (prefs[Keys.LINE_HEIGHT_SCALE] ?: 0.85f).coerceIn(0.65f, 1.35f),
+            paperRuleColor = prefs[Keys.PAPER_RULE_COLOR]
+                ?.let { runCatching { PaperRuleColor.valueOf(it) }.getOrNull() }
+                ?: PaperRuleColor.CLASSIC_BLUE,
+            paperWidthScale = (prefs[Keys.PAPER_WIDTH_SCALE] ?: 0.84f).coerceIn(0.68f, 0.96f),
+            wordSpacingDp = (prefs[Keys.WORD_SPACING] ?: 8f).coerceIn(4f, 28f),
+            liftedWordScale = (prefs[Keys.LIFTED_WORD_SCALE] ?: 0.68f).coerceIn(0.55f, 1.4f),
+            lineHeightScale = (prefs[Keys.LINE_HEIGHT_SCALE] ?: 0.84f).coerceIn(0.65f, 1.35f),
+            padHeightFraction = (prefs[Keys.PAD_HEIGHT_FRACTION] ?: 0.29f).coerceIn(0.24f, 0.38f),
+            lineTouchBandScale = (prefs[Keys.LINE_TOUCH_BAND_SCALE] ?: 1.0f).coerceIn(0.75f, 1.0f),
             themeMode = prefs[Keys.THEME_MODE]
                 ?.let { runCatching { ThemeMode.valueOf(it) }.getOrNull() }
                 ?: ThemeMode.SYSTEM,
@@ -111,6 +122,14 @@ class SettingsRepository(private val context: Context) {
         context.settingsDataStore.edit { it[Keys.PAPER_STYLE] = style.name }
     }
 
+    suspend fun setPaperRuleColor(ruleColor: PaperRuleColor) {
+        context.settingsDataStore.edit { it[Keys.PAPER_RULE_COLOR] = ruleColor.name }
+    }
+
+    suspend fun setPaperWidthScale(scale: Float) {
+        context.settingsDataStore.edit { it[Keys.PAPER_WIDTH_SCALE] = scale.coerceIn(0.68f, 0.96f) }
+    }
+
     suspend fun setWordSpacing(spacingDp: Float) {
         context.settingsDataStore.edit { it[Keys.WORD_SPACING] = spacingDp.coerceIn(4f, 28f) }
     }
@@ -121,6 +140,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setLineHeightScale(scale: Float) {
         context.settingsDataStore.edit { it[Keys.LINE_HEIGHT_SCALE] = scale.coerceIn(0.65f, 1.35f) }
+    }
+
+    suspend fun setPadHeightFraction(fraction: Float) {
+        context.settingsDataStore.edit { it[Keys.PAD_HEIGHT_FRACTION] = fraction.coerceIn(0.24f, 0.38f) }
+    }
+
+    suspend fun setLineTouchBandScale(scale: Float) {
+        context.settingsDataStore.edit { it[Keys.LINE_TOUCH_BAND_SCALE] = scale.coerceIn(0.75f, 1.0f) }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {

@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import com.example.model.PaperRuleColor
 import com.example.model.PaperStyle
 import com.example.model.WritingDirection
 
@@ -30,11 +31,10 @@ object PaperBackgroundRenderer {
         else -> Color(0xFFD97373).copy(alpha = 0.40f)
     }
 
-    fun ruleColor(paperStyle: PaperStyle): Color = when (paperStyle) {
-        PaperStyle.DARK_PAPER -> Color(0xFF39465E)
-        PaperStyle.GRID -> Color(0xFFD5E1EB)
-        else -> Color(0xFFCADAEF)
-    }
+    fun ruleColor(
+        paperStyle: PaperStyle,
+        ruleColorPreset: PaperRuleColor = PaperRuleColor.CLASSIC_BLUE
+    ): Color = ruleColorPreset.colorForPaper(paperStyle)
 
     fun drawPaperLines(
         drawScope: DrawScope,
@@ -43,11 +43,12 @@ object PaperBackgroundRenderer {
         lineHeightPx: Float,
         topPaddingPx: Float,
         horizontalPaddingPx: Float,
-        linesPerPage: Int = NotebookLayoutEngine.DEFAULT_LINES_PER_PAGE
+        linesPerPage: Int = NotebookLayoutEngine.DEFAULT_LINES_PER_PAGE,
+        ruleColorPreset: PaperRuleColor = PaperRuleColor.CLASSIC_BLUE
     ) {
         val width = drawScope.size.width
         val height = drawScope.size.height
-        val ruleColor = ruleColor(paperStyle)
+        val ruleColor = ruleColor(paperStyle, ruleColorPreset)
         val marginColor = marginColor(paperStyle)
         val pageDividerColor = if (paperStyle == PaperStyle.DARK_PAPER) {
             Color(0xFFE4B45C).copy(alpha = 0.45f)

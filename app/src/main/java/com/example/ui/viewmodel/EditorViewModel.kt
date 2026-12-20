@@ -5,6 +5,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.data.NotebookRepository
+import com.example.engine.LineTapTarget
 import com.example.engine.NotebookLayoutEngine
 import com.example.engine.NotebookLayoutResult
 import com.example.engine.WordLifterEngine
@@ -200,6 +201,22 @@ class EditorViewModel(
                 selectedTokenId = null,
                 editingInsertIndex = insertIdx,
                 activeTargetLineIndex = lineIndex.coerceAtLeast(0)
+            )
+        }
+    }
+
+    /**
+     * Positions the active writing cursor precisely at the tapped start/middle/end slot
+     * of a line (including empty or freed lines) without moving any existing words.
+     */
+    fun selectLineAtTap(target: LineTapTarget) {
+        val state = _uiState.value
+        val safeInsert = target.insertTokenIndex.coerceIn(0, state.tokens.size)
+        _uiState.update {
+            it.copy(
+                selectedTokenId = null,
+                editingInsertIndex = safeInsert,
+                activeTargetLineIndex = target.lineIndex.coerceAtLeast(0)
             )
         }
     }

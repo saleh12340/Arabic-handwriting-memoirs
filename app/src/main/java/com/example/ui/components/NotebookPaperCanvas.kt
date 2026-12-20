@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
@@ -70,11 +71,14 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.example.engine.LineHitTester
+import com.example.engine.LineTapTarget
 import com.example.engine.NotebookLayoutEngine
 import com.example.engine.NotebookLayoutResult
 import com.example.engine.PaperBackgroundRenderer
 import com.example.engine.PathSmoothing
 import com.example.model.LiftedToken
+import com.example.model.PaperRuleColor
 import com.example.model.PaperStyle
 import com.example.model.WritingDirection
 import com.example.ui.theme.LocalAppStrings
@@ -90,14 +94,18 @@ fun NotebookPaperCanvas(
     lineNotes: Map<Int, String>,
     direction: WritingDirection,
     paperStyle: PaperStyle,
+    paperRuleColor: PaperRuleColor = PaperRuleColor.CLASSIC_BLUE,
+    paperWidthScale: Float = 0.84f,
     wordSpacingDp: Float,
     liftedWordScale: Float,
     lineHeightScale: Float,
+    lineTouchBandScale: Float = 1.0f,
     padReferenceHeightPx: Float,
     selectedTokenId: String?,
     isSelectLinesMode: Boolean,
     selectedLineIndices: Set<Int>,
     activeTargetLineIndex: Int? = null,
+    editingInsertIndex: Int? = null,
     hiddenTokenIds: Set<String>,
     scrollState: ScrollState,
     onCanvasWidthMeasured: (Float) -> Unit,
@@ -105,6 +113,7 @@ fun NotebookPaperCanvas(
     onLayoutComputed: (NotebookLayoutResult) -> Unit = {},
     onWordTapped: (String?) -> Unit,
     onEmptyLineTapped: (Int, NotebookLayoutResult) -> Unit = { _, _ -> },
+    onLineTappedAtPosition: (LineTapTarget) -> Unit = { _ -> },
     onLineToggleSelect: (Int) -> Unit,
     onOpenLineNote: (Int) -> Unit,
     onEditSelectedWord: () -> Unit,
@@ -116,10 +125,10 @@ fun NotebookPaperCanvas(
     val density = LocalDensity.current
     val lineHeightDp = NotebookLayoutEngine.lineHeightDpForPaper(paperStyle, lineHeightScale)
     val lineHeightPx = with(density) { lineHeightDp.dp.toPx() }
-    val topPaddingPx = with(density) { 10.dp.toPx() }
-    val horizontalPaddingPx = with(density) { 26.dp.toPx() }
+    val topPaddingPx = with(density) { 12.dp.toPx() }
+    val horizontalPaddingPx = with(density) { 24.dp.toPx() }
     val wordSpacingPx = with(density) { wordSpacingDp.dp.toPx() }
-    val tapSlopPx = with(density) { 8.dp.toPx() }
+    val tapSlopPx = with(density) { 5.dp.toPx() }
 
     // Center-anchored zoom state: keeps page horizontally centered while zooming
     var zoomScale by remember { mutableFloatStateOf(1f) }
@@ -166,51 +175,72 @@ fun NotebookPaperCanvas(
                 .transformable(state = transformState)
                 .testTag("notebook_workspace_backdrop")
         ) {
-            // Responsive balanced side margins: always equal on left and right, never full-bleed
+            // Compact, medium-sized, horizontally centered notebook sheet with balanced margins on ALL sides
+            val clampedWidthScale = paperWidthScale.coerceIn(0.68f, 0.96f)
             val minSideMarginDp = when {
-                maxWidth >= 900.dp -> 48.dp
-                maxWidth >= 600.dp -> 28.dp
-                else -> 16.dp
+                maxWidth >= 900.dp -> 64.dp
+                maxWidth >= 600.dp -> 40.dp
+                else -> 22.dp
             }
-            val availableWidth = (maxWidth - minSideMarginDp * 2).coerceAtLeast(240.dp)
-            val sheetWidthDp = minOf(availableWidth, 680.dp)
+            val availableWidth = (maxWidth - minSideMarginDp * 2).coerceAtLeast(220.dp)
+            val scaledWidth = (availableWidth * clampedWidthScale).coerceAtLeast(220.dp)
+            val sheetWidthDp = minOf(scaledWidth, 560.dp * clampedWidthScale.coerceAtLeast(0.82f))
             val sheetWidthPx = with(density) { sheetWidthDp.toPx() }
             val viewportHeightPx = with(density) { maxHeight.toPx() }
-            onCanvasWidthMeasured(sheetWidthPx)
 
-            val layout: NotebookLayoutResult = NotebookLayoutEngine.layoutTokens(
-                tokens = tokens,
-                direction = direction,
-                canvasWidthPx = sheetWidthPx,
-                lineHeightPx = lineHeightPx,
-                topPaddingPx = topPaddingPx,
-                horizontalPaddingPx = horizontalPaddingPx,
-                wordSpacingPx = wordSpacingPx,
-                liftedWordScale = liftedWordScale,
-                padReferenceHeightPx = padReferenceHeightPx
-            )
-            onLayoutComputed(layout)
+            val layout: NotebookLayoutResult = remember(
+                tokens,
+                direction,
+                sheetWidthPx,
+                lineHeightPx,
+                topPaddingPx,
+                horizontalPaddingPx,
+                wordSpacingPx,
+                liftedWordScale,
+                padReferenceHeightPx
+            ) {
+                NotebookLayoutEngine.layoutTokens(
+                    tokens = tokens,
+                    direction = direction,
+                    canvasWidthPx = sheetWidthPx,
+                    lineHeightPx = lineHeightPx,
+                    topPaddingPx = topPaddingPx,
+                    horizontalPaddingPx = horizontalPaddingPx,
+                    wordSpacingPx = wordSpacingPx,
+                    liftedWordScale = liftedWordScale,
+                    padReferenceHeightPx = padReferenceHeightPx
+                )
+            }
 
-            val minLinesForViewport = (viewportHeightPx / lineHeightPx).toInt() + 2
+            SideEffect {
+                onCanvasWidthMeasured(sheetWidthPx)
+                onLayoutComputed(layout)
+            }
+
+            val minLinesForViewport = (viewportHeightPx / lineHeightPx).toInt() + 1
             val maxTargetLine = activeTargetLineIndex ?: 0
             val totalLines = maxOf(layout.totalLines + 4, maxTargetLine + 3, minLinesForViewport)
-            val totalCanvasHeightDp = with(density) { (topPaddingPx + totalLines * lineHeightPx).toDp() }
-            val nonEmptyLines = layout.placedWords.map { it.lineIndex }.distinct().sorted()
-            val selectedPlaced = layout.placedWords.firstOrNull { it.token.id == selectedTokenId }
+            val totalCanvasHeightDp = with(density) { (topPaddingPx + totalLines * lineHeightPx + 14.dp.toPx()).toDp() }
+            val nonEmptyLines = remember(layout) {
+                layout.placedWords.map { it.lineIndex }.distinct().sorted()
+            }
+            val selectedPlaced = remember(layout, selectedTokenId) {
+                layout.placedWords.firstOrNull { it.token.id == selectedTokenId }
+            }
 
             Box(
                 contentAlignment = Alignment.TopCenter,
                 modifier = Modifier
                     .fillMaxSize()
                     .verticalScroll(scrollState)
-                    .padding(vertical = 10.dp)
+                    .padding(vertical = 14.dp)
             ) {
-                // Centered physical-paper notebook sheet with equal margins on left and right
+                // Centered physical-paper notebook sheet with full visible borders & balanced margins
                 Surface(
-                    shape = RoundedCornerShape(6.dp),
+                    shape = RoundedCornerShape(8.dp),
                     color = PaperBackgroundRenderer.backgroundColor(paperStyle),
                     border = BorderStroke(1.dp, sheetBorderColor),
-                    shadowElevation = 4.dp,
+                    shadowElevation = 5.dp,
                     modifier = Modifier
                         .width(sheetWidthDp)
                         .height(totalCanvasHeightDp)
@@ -229,7 +259,17 @@ fun NotebookPaperCanvas(
                         Canvas(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .pointerInput(layout, selectedTokenId, isSelectLinesMode, nonEmptyLines) {
+                                .pointerInput(
+                                    layout,
+                                    tokens,
+                                    direction,
+                                    selectedTokenId,
+                                    isSelectLinesMode,
+                                    nonEmptyLines,
+                                    totalLines,
+                                    lineTouchBandScale,
+                                    sheetWidthPx
+                                ) {
                                     detectTapGestures(
                                         onDoubleTap = {
                                             if (kotlin.math.abs(zoomScale - 1f) > 0.02f) {
@@ -237,15 +277,22 @@ fun NotebookPaperCanvas(
                                             }
                                         },
                                         onTap = { tapOffset ->
-                                            val tappedLine = ((tapOffset.y - topPaddingPx) / lineHeightPx)
-                                                .toInt()
-                                                .coerceAtLeast(0)
+                                            val tappedLine = LineHitTester.resolveTappedLine(
+                                                tapY = tapOffset.y,
+                                                topPaddingPx = topPaddingPx,
+                                                lineHeightPx = lineHeightPx,
+                                                maxLineCount = totalLines,
+                                                touchBandScale = lineTouchBandScale
+                                            )
+
                                             if (isSelectLinesMode) {
-                                                if (tappedLine in nonEmptyLines) {
+                                                if (tappedLine != null && tappedLine in nonEmptyLines) {
                                                     onLineToggleSelect(tappedLine)
                                                 }
                                                 return@detectTapGestures
                                             }
+
+                                            // Check direct word hit first (tight slop so tapping between words chooses the line slot!)
                                             val hit = layout.placedWords.lastOrNull { placed ->
                                                 val expanded = Rect(
                                                     left = placed.rect.left - tapSlopPx,
@@ -257,11 +304,30 @@ fun NotebookPaperCanvas(
                                             }
                                             if (hit != null) {
                                                 onWordTapped(hit.token.id)
-                                            } else if (selectedTokenId != null) {
+                                                return@detectTapGestures
+                                            }
+
+                                            // Deselect active word menu cleanly if user tapped blank paper
+                                            if (selectedTokenId != null) {
                                                 onWordTapped(null)
-                                            } else if (tappedLine < layout.totalLines) {
-                                                // Tapping any empty/freed line moves the cursor directly into it
-                                                onEmptyLineTapped(tappedLine, layout)
+                                            }
+
+                                            // Wide, accurate line hit-testing (supports empty/freed lines & start/middle/end of line!)
+                                            if (tappedLine != null) {
+                                                val target = LineHitTester.resolveInsertionTarget(
+                                                    tapX = tapOffset.x,
+                                                    lineIndex = tappedLine,
+                                                    direction = direction,
+                                                    tokens = tokens,
+                                                    layout = layout,
+                                                    canvasWidthPx = sheetWidthPx,
+                                                    horizontalPaddingPx = horizontalPaddingPx,
+                                                    wordSpacingPx = wordSpacingPx
+                                                )
+                                                onLineTappedAtPosition(target)
+                                                if (target.isEmptyLine) {
+                                                    onEmptyLineTapped(target.lineIndex, layout)
+                                                }
                                             }
                                         }
                                     )
@@ -274,10 +340,11 @@ fun NotebookPaperCanvas(
                                 direction = direction,
                                 lineHeightPx = lineHeightPx,
                                 topPaddingPx = topPaddingPx,
-                                horizontalPaddingPx = horizontalPaddingPx
+                                horizontalPaddingPx = horizontalPaddingPx,
+                                ruleColorPreset = paperRuleColor
                             )
 
-                            // Highlight selected lines for thermal printing
+                            // Highlight selected lines for thermal printing / bulk deletion
                             for (lineIdx in selectedLineIndices) {
                                 val lineTop = topPaddingPx + lineIdx * lineHeightPx
                                 drawRect(
@@ -287,7 +354,7 @@ fun NotebookPaperCanvas(
                                 )
                             }
 
-                            // Highlight active target/freed line so the user knows where new words will land
+                            // Subtle active line band feedback (keeps visible horizontal rule crisp and thin!)
                             if (!isSelectLinesMode && activeTargetLineIndex != null && activeTargetLineIndex >= 0) {
                                 val targetTop = topPaddingPx + activeTargetLineIndex * lineHeightPx
                                 drawRect(
@@ -297,26 +364,19 @@ fun NotebookPaperCanvas(
                                 )
                             }
 
-                            // Active insertion cursor (anchors inside freed/target line if selected)
+                            // Active insertion cursor computed live from layout + editingInsertIndex
                             if (!isSelectLinesMode) {
                                 val targetLine = activeTargetLineIndex
                                 val (cx, topY, bottomY) = if (targetLine != null && targetLine >= 0) {
-                                    val wordsOnTarget = layout.placedWords.filter { it.lineIndex == targetLine }
-                                    val anchorX = if (direction == WritingDirection.RTL) {
-                                        if (wordsOnTarget.isEmpty()) {
-                                            size.width - horizontalPaddingPx
-                                        } else {
-                                            (wordsOnTarget.minOf { it.rect.left } - wordSpacingPx)
-                                                .coerceAtLeast(horizontalPaddingPx)
-                                        }
-                                    } else {
-                                        if (wordsOnTarget.isEmpty()) {
-                                            horizontalPaddingPx
-                                        } else {
-                                            (wordsOnTarget.maxOf { it.rect.right } + wordSpacingPx)
-                                                .coerceAtMost(size.width - horizontalPaddingPx)
-                                        }
-                                    }
+                                    val anchorX = LineHitTester.computeCursorXForInsertion(
+                                        targetLineIndex = targetLine,
+                                        insertTokenIndex = editingInsertIndex,
+                                        direction = direction,
+                                        layout = layout,
+                                        canvasWidthPx = size.width,
+                                        horizontalPaddingPx = horizontalPaddingPx,
+                                        wordSpacingPx = wordSpacingPx
+                                    )
                                     val lineTop = topPaddingPx + targetLine * lineHeightPx
                                     Triple(anchorX, lineTop + lineHeightPx * 0.18f, lineTop + lineHeightPx * 0.80f)
                                 } else {

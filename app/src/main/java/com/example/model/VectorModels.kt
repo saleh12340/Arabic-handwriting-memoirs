@@ -121,14 +121,44 @@ data class Notebook(
     val draftPadStrokes: List<VectorStroke> = emptyList()
 )
 
+enum class PaperRuleColor(
+    val lightArgb: Long,
+    val darkPaperArgb: Long,
+    val labelAr: String,
+    val labelEn: String
+) {
+    CLASSIC_BLUE(0xFFCADAEF, 0xFF39465E, "أزرق هادئ", "Soft Blue"),
+    NEUTRAL_GRAY(0xFFD5D9E2, 0xFF454C5C, "رمادي", "Gray"),
+    WARM_SEPIA(0xFFDECBB5, 0xFF5A4E3E, "ورقي دافئ", "Warm Sepia"),
+    LEDGER_TEAL(0xFFC2DDD8, 0xFF344F4B, "أخضر دفتري", "Ledger Teal");
+
+    fun colorForPaper(paperStyle: PaperStyle): Color {
+        val argb = if (paperStyle == PaperStyle.DARK_PAPER) darkPaperArgb else lightArgb
+        return Color(argb)
+    }
+}
+
+enum class PaperSizePreset(val widthScale: Float, val labelAr: String, val labelEn: String) {
+    COMPACT(0.76f, "صغير", "Compact"),
+    MEDIUM(0.84f, "متوسط", "Medium"),
+    WIDE(0.93f, "عريض", "Wide")
+}
+
 data class AppSettings(
     val autoLiftDelaySec: Float = 1.2f,
     val defaultDirection: WritingDirection = WritingDirection.RTL,
     val paperStyle: PaperStyle = PaperStyle.NARROW_RULED,
+    val paperRuleColor: PaperRuleColor = PaperRuleColor.CLASSIC_BLUE,
+    // Relative width inside available viewport so sheet stays medium & centered with balanced margins
+    val paperWidthScale: Float = 0.84f,
     val wordSpacingDp: Float = 8f,
     // Applies strictly to newly lifted words; existing tokens preserve their own scaleFactor
     val liftedWordScale: Float = 0.68f,
-    val lineHeightScale: Float = 0.80f,
+    val lineHeightScale: Float = 0.84f,
+    // Independent height share for the bottom magnified writing pad (0.24..0.38)
+    val padHeightFraction: Float = 0.29f,
+    // Touch hit-zone coverage within each line band (0.75..1.0); never overlaps adjacent lines
+    val lineTouchBandScale: Float = 1.0f,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
     val appLanguage: AppLanguage = AppLanguage.ARABIC
 )
