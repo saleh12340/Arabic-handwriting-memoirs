@@ -196,9 +196,10 @@ object NotebookLayoutEngine {
         val totalLines = (lineIndex + 1).coerceAtLeast(1)
         val totalPages = ((totalLines - 1) / linesPerPage + 1).coerceAtLeast(1)
         val cursorLineTop = topPaddingPx + lineIndex * lineHeightPx
+        val maxCursorX = (canvasWidthPx - horizontalPaddingPx).coerceAtLeast(horizontalPaddingPx)
         val cursorAnchor = CursorAnchor(
             lineIndex = lineIndex,
-            x = cursorX.coerceIn(horizontalPaddingPx, canvasWidthPx - horizontalPaddingPx),
+            x = cursorX.coerceIn(horizontalPaddingPx, maxCursorX),
             topY = cursorLineTop + lineHeightPx * 0.18f,
             bottomY = cursorLineTop + lineHeightPx * 0.80f
         )

@@ -18,6 +18,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.rememberTransformableState
 import androidx.compose.foundation.gestures.transformable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +30,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -49,6 +52,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -64,6 +68,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -511,32 +516,38 @@ fun NotebookPaperCanvas(
                         }
 
                         // Floating mini-menu anchored near the selected word inside the sheet
+                        val sheetHeightPx = with(density) { totalCanvasHeightDp.roundToPx() }
+                        val maxMenuWidthDp = (sheetWidthDp - 12.dp).coerceAtLeast(160.dp)
+                        var measuredMenuWidthPx by remember {
+                            mutableIntStateOf(with(density) { minOf(280.dp, maxMenuWidthDp).roundToPx() })
+                        }
+                        var measuredMenuHeightPx by remember {
+                            mutableIntStateOf(with(density) { 48.dp.roundToPx() })
+                        }
                         AnimatedVisibility(
                             visible = selectedPlaced != null && !isSelectLinesMode,
                             enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.9f, animationSpec = tween(150)),
                             exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)),
                             modifier = Modifier.offset {
-                                if (selectedPlaced == null ||
-                                    !selectedPlaced.rect.center.x.isFinite() ||
-                                    !selectedPlaced.rect.top.isFinite() ||
-                                    !selectedPlaced.rect.bottom.isFinite()
-                                ) {
+                                val target = selectedPlaced
+                                if (target == null) {
                                     IntOffset.Zero
                                 } else {
-                                    val menuWidthPx = with(density) { 316.dp.roundToPx() }
-                                    val menuHeightPx = with(density) { 48.dp.roundToPx() }
+                                    val marginPx = with(density) { 6.dp.roundToPx() }
                                     val gapPx = with(density) { 8.dp.roundToPx() }
-                                    val rawX = (selectedPlaced.rect.center.x - menuWidthPx / 2f).roundToInt()
-                                    val clampedX = rawX.coerceIn(
-                                        with(density) { 6.dp.roundToPx() },
-                                        (sheetWidthPx.roundToInt() - menuWidthPx - with(density) { 6.dp.roundToPx() })
-                                            .coerceAtLeast(6)
+                                    val (clampedX, clampedY) = LineHitTester.computeClampedMenuOffset(
+                                        targetCenterX = target.rect.center.x,
+                                        targetTop = target.rect.top,
+                                        targetBottom = target.rect.bottom,
+                                        sheetWidthPx = sheetWidthPx.roundToInt(),
+                                        sheetHeightPx = sheetHeightPx,
+                                        menuWidthPx = measuredMenuWidthPx,
+                                        menuHeightPx = measuredMenuHeightPx,
+                                        marginPx = marginPx,
+                                        gapPx = gapPx,
+                                        scrollY = scrollState.value
                                     )
-                                    val aboveY = selectedPlaced.rect.top.roundToInt() - menuHeightPx - gapPx
-                                    val belowY = selectedPlaced.rect.bottom.roundToInt() + gapPx
-                                    val minVisibleY = scrollState.value + with(density) { 6.dp.roundToPx() }
-                                    val chosenY = if (aboveY >= minVisibleY) aboveY else belowY
-                                    IntOffset(clampedX, chosenY)
+                                    IntOffset(clampedX, clampedY)
                                 }
                             }
                         ) {
@@ -544,12 +555,20 @@ fun NotebookPaperCanvas(
                                 shape = RoundedCornerShape(14.dp),
                                 color = MaterialTheme.colorScheme.surfaceContainerHigh,
                                 shadowElevation = 8.dp,
-                                tonalElevation = 4.dp
+                                tonalElevation = 4.dp,
+                                modifier = Modifier
+                                    .widthIn(max = maxMenuWidthDp)
+                                    .onSizeChanged { measured ->
+                                        if (measured.width > 0) measuredMenuWidthPx = measured.width
+                                        if (measured.height > 0) measuredMenuHeightPx = measured.height
+                                    }
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(2.dp),
-                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                    modifier = Modifier
+                                        .horizontalScroll(rememberScrollState())
+                                        .padding(horizontal = 4.dp)
                                 ) {
                                     Row(
                                         verticalAlignment = Alignment.CenterVertically,

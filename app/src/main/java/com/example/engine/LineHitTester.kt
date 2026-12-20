@@ -37,7 +37,7 @@ object LineHitTester {
         maxLineCount: Int,
         touchBandScale: Float = 1.0f
     ): Int? {
-        if (lineHeightPx <= 0f || maxLineCount <= 0) return null
+        if (!tapY.isFinite() || lineHeightPx <= 0f || maxLineCount <= 0) return null
         val clampedScale = touchBandScale.coerceIn(0.75f, 1.0f)
 
         // Allow a small forgiveness strip right above line 0 so top-row taps feel effortless
@@ -222,5 +222,44 @@ object LineHitTester {
             }
             else -> startEdge
         }
+    }
+
+    /**
+     * Safely computes the top-left (x, y) pixel offset for the floating word action menu
+     * inside a paper sheet. Guarantees valid coerceIn bounds even on narrow sheets with
+     * high screen densities (preventing IllegalArgumentException: empty range).
+     */
+    fun computeClampedMenuOffset(
+        targetCenterX: Float,
+        targetTop: Float,
+        targetBottom: Float,
+        sheetWidthPx: Int,
+        sheetHeightPx: Int,
+        menuWidthPx: Int,
+        menuHeightPx: Int,
+        marginPx: Int,
+        gapPx: Int,
+        scrollY: Int
+    ): Pair<Int, Int> {
+        if (!targetCenterX.isFinite() || !targetTop.isFinite() || !targetBottom.isFinite()) {
+            return 0 to 0
+        }
+        val safeMargin = marginPx.coerceAtLeast(0)
+        val safeMenuW = menuWidthPx.coerceAtLeast(0)
+        val safeMenuH = menuHeightPx.coerceAtLeast(0)
+        val safeGap = gapPx.coerceAtLeast(0)
+
+        val rawX = (targetCenterX - safeMenuW / 2f).toInt()
+        val maxX = (sheetWidthPx - safeMenuW - safeMargin).coerceAtLeast(safeMargin)
+        val clampedX = rawX.coerceIn(safeMargin, maxX)
+
+        val aboveY = targetTop.toInt() - safeMenuH - safeGap
+        val belowY = targetBottom.toInt() + safeGap
+        val minVisibleY = scrollY.coerceAtLeast(0) + safeMargin
+        val chosenY = if (aboveY >= minVisibleY) aboveY else belowY
+        val maxY = (sheetHeightPx - safeMenuH - safeMargin).coerceAtLeast(safeMargin)
+        val clampedY = chosenY.coerceIn(safeMargin, maxY)
+
+        return clampedX to clampedY
     }
 }

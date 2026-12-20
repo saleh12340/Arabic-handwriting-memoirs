@@ -23,11 +23,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -637,8 +636,7 @@ fun EditorScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
-                    .navigationBarsPadding()
-                    .imePadding()
+                    .consumeWindowInsets(innerPadding)
                     .onGloballyPositioned { coords ->
                         rootOriginInWindow = coords.positionInRoot()
                     }
@@ -1366,7 +1364,9 @@ private fun QuickNotebookActionPill(
             Text(
                 text = label,
                 style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false
             )
         }
     }
@@ -1660,12 +1660,28 @@ private fun KeyboardWritingPanel(
             .testTag("keyboard_writing_panel")
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
-            Column(
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
+                    .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
+                IconButton(
+                    onClick = onSwitchToHandwriting,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+                        .testTag("switch_to_handwriting_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Edit,
+                        contentDescription = strings.editorHandwritingMode,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+
                 OutlinedTextField(
                     value = draft,
                     onValueChange = onDraftChange,
@@ -1680,7 +1696,21 @@ private fun KeyboardWritingPanel(
                             overflow = TextOverflow.Ellipsis
                         )
                     },
-                    maxLines = 3,
+                    trailingIcon = if (draft.isNotBlank()) {
+                        {
+                            IconButton(
+                                onClick = onClear,
+                                modifier = Modifier.testTag("keyboard_clear_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Close,
+                                    contentDescription = strings.keyboardClearButton,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    } else null,
+                    maxLines = 2,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                     keyboardActions = KeyboardActions(
                         onSend = {
@@ -1689,76 +1719,25 @@ private fun KeyboardWritingPanel(
                     ),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
+                        .weight(1f)
                         .focusRequester(focusRequester)
                         .testTag("keyboard_note_input")
                 )
 
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.fillMaxWidth()
+                Button(
+                    onClick = onCommit,
+                    enabled = draft.isNotBlank(),
+                    shape = RoundedCornerShape(12.dp),
+                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                    modifier = Modifier
+                        .height(48.dp)
+                        .testTag("keyboard_add_button")
                 ) {
-                    TextButton(
-                        onClick = onSwitchToHandwriting,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("switch_to_handwriting_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = strings.editorHandwritingMode,
-                            maxLines = 1
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.weight(1f))
-
-                    if (draft.isNotBlank()) {
-                        TextButton(
-                            onClick = onClear,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("keyboard_clear_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = strings.keyboardClearButton,
-                                maxLines = 1
-                            )
-                        }
-                    }
-
-                    Button(
-                        onClick = onCommit,
-                        enabled = draft.isNotBlank(),
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("keyboard_add_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.ArrowUpward,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = strings.keyboardAddButton,
-                            maxLines = 1
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Rounded.ArrowUpward,
+                        contentDescription = strings.keyboardAddButton,
+                        modifier = Modifier.size(18.dp)
+                    )
                 }
             }
         }
