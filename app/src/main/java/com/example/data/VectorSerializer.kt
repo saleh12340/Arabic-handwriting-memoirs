@@ -28,12 +28,14 @@ object VectorSerializer {
     }
 
     private fun sanitizeToken(token: com.example.model.LiftedToken): com.example.model.LiftedToken {
+        val cleanText = token.text?.takeIf { it.isNotBlank() }
         return token.copy(
-            strokes = token.strokes.map(::sanitizeStroke).filter { it.points.isNotEmpty() },
+            strokes = if (cleanText != null) emptyList() else token.strokes.map(::sanitizeStroke).filter { it.points.isNotEmpty() },
             width = if (token.width.isFinite()) token.width else 0f,
             height = if (token.height.isFinite()) token.height else 0f,
             baselineRatio = if (token.baselineRatio.isFinite()) token.baselineRatio else 1f,
-            scaleFactor = if (token.scaleFactor.isFinite()) token.scaleFactor else 0.78f
+            scaleFactor = if (token.scaleFactor.isFinite()) token.scaleFactor else 0.78f,
+            text = cleanText
         )
     }
 

@@ -364,6 +364,24 @@ object ThermalPrintEngine {
             val strokeMultiplier = options.strokeBoostMultiplier()
 
             for (placed in layout.placedWords) {
+                if (placed.token.isTypedText) {
+                    val overrideColor = if (options.monochromeBlackOnly) {
+                        Color.BLACK
+                    } else {
+                        null
+                    }
+                    TypedTextRenderer.drawTypedTokenOnAndroidCanvas(
+                        canvas = canvas,
+                        token = placed.token,
+                        left = placed.rect.left,
+                        top = placed.rect.top,
+                        height = placed.rect.height,
+                        scale = placed.scale,
+                        paperStyle = PaperStyle.BLANK_WHITE,
+                        overrideColorArgb = overrideColor
+                    )
+                    continue
+                }
                 for (stroke in placed.token.strokes) {
                     if (stroke.points.isEmpty()) continue
                     val color = if (options.monochromeBlackOnly) {

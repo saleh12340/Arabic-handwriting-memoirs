@@ -8,9 +8,11 @@ import com.example.data.NotebookRepository
 import com.example.engine.LineTapTarget
 import com.example.engine.NotebookLayoutEngine
 import com.example.engine.NotebookLayoutResult
+import com.example.engine.TypedTextRenderer
 import com.example.engine.WordLifterEngine
 import com.example.model.DrawingTool
 import com.example.model.InkColor
+import com.example.model.InputMode
 import com.example.model.LiftedToken
 import com.example.model.Notebook
 import com.example.model.StrokeThickness
@@ -53,6 +55,8 @@ data class EditorUiState(
     val lineNotes: Map<Int, String> = emptyMap(),
     val initialScrollY: Int = 0,
     val activeTool: DrawingTool = DrawingTool.PEN,
+    val inputMode: InputMode = InputMode.HANDWRITING,
+    val keyboardDraft: String = "",
     val activeInkColor: InkColor = InkColor.BLACK,
     val activeThickness: StrokeThickness = StrokeThickness.MEDIUM,
     val selectedTokenId: String? = null,
@@ -165,14 +169,91 @@ class EditorViewModel(
         _uiState.update {
             it.copy(
                 activeTool = tool,
+                inputMode = InputMode.HANDWRITING,
                 isCountingDown = if (tool == DrawingTool.ERASER) false else it.isCountingDown,
                 liftProgress = if (tool == DrawingTool.ERASER) 0f else it.liftProgress
             )
         }
     }
 
+    fun setInputMode(mode: InputMode) {
+        if (mode == InputMode.KEYBOARD) {
+            cancelCountdown()
+        }
+        _uiState.update {
+            it.copy(
+                inputMode = mode,
+                isCountingDown = if (mode == InputMode.KEYBOARD) false else it.isCountingDown,
+                liftProgress = if (mode == InputMode.KEYBOARD) 0f else it.liftProgress
+            )
+        }
+    }
+
+    fun updateKeyboardDraft(text: String) {
+        _uiState.update { it.copy(keyboardDraft = text) }
+    }
+
+    fun clearKeyboardDraft() {
+        _uiState.update { it.copy(keyboardDraft = "") }
+    }
+
+    fun commitKeyboardText() {
+        val currentState = _uiState.value
+        val raw = currentState.keyboardDraft
+        if (raw.isBlank()) return
+
+        val newTokens = TypedTextRenderer.tokenizeTypedInput(
+            rawText = raw,
+            colorName = currentState.activeInkColor.name,
+            thicknessName = currentState.activeThickness.name,
+            scaleFactor = latestNewWordScale
+        )
+        if (newTokens.isEmpty()) return
+
+        val insertIdx = currentState.editingInsertIndex
+        val keepTargetLine = currentState.activeTargetLineIndex
+        pushUndoSnapshot(currentState)
+
+        val updatedTokens = currentState.tokens.toMutableList()
+        val hasLineBreak = newTokens.any { it.type == WordTokenType.LINE_BREAK }
+        val nextInsertIdx: Int?
+        val nextTargetLine: Int?
+        if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
+            updatedTokens.addAll(insertIdx, newTokens)
+            if (keepTargetLine != null && !hasLineBreak) {
+                nextInsertIdx = insertIdx + newTokens.size
+                nextTargetLine = keepTargetLine
+            } else {
+                nextInsertIdx = null
+                nextTargetLine = null
+            }
+        } else {
+            updatedTokens.addAll(newTokens)
+            nextInsertIdx = null
+            nextTargetLine = null
+        }
+
+        _uiState.update {
+            it.copy(
+                tokens = updatedTokens,
+                keyboardDraft = "",
+                editingInsertIndex = nextInsertIdx,
+                activeTargetLineIndex = nextTargetLine,
+                selectedTokenId = null,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+        persistNow()
+    }
+
     fun selectInkColor(color: InkColor) {
-        _uiState.update { it.copy(activeInkColor = color, activeTool = DrawingTool.PEN) }
+        _uiState.update {
+            it.copy(
+                activeInkColor = color,
+                activeTool = if (it.inputMode == InputMode.HANDWRITING) DrawingTool.PEN else it.activeTool
+            )
+        }
     }
 
     fun selectThickness(thickness: StrokeThickness) {
@@ -532,6 +613,10 @@ class EditorViewModel(
     }
 
     fun triggerLiftNow() {
+        if (_uiState.value.inputMode == InputMode.KEYBOARD) {
+            commitKeyboardText()
+            return
+        }
         cancelCountdown()
         val currentState = _uiState.value
         val strokesToLift = currentState.padStrokes
@@ -667,6 +752,28 @@ class EditorViewModel(
 
         cancelCountdown()
         pushUndoSnapshot(state)
+
+        if (token.isTypedText) {
+            _uiState.update {
+                it.copy(
+                    tokens = it.tokens.toMutableList().apply { removeAt(index) },
+                    inputMode = InputMode.KEYBOARD,
+                    keyboardDraft = token.text.orEmpty(),
+                    activeInkColor = InkColor.fromName(token.textColorName),
+                    activeThickness = StrokeThickness.fromName(token.textThicknessName),
+                    editingInsertIndex = index,
+                    activeTargetLineIndex = null,
+                    selectedTokenId = null,
+                    liftProgress = 0f,
+                    isCountingDown = false,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty()
+                )
+            }
+            persistNow()
+            return
+        }
+
         val restoredStrokes = WordLifterEngine.denormalizeWordIntoPad(
             token = token,
             padWidthPx = padWidthPx,
@@ -676,6 +783,7 @@ class EditorViewModel(
         _uiState.update {
             it.copy(
                 tokens = it.tokens.toMutableList().apply { removeAt(index) },
+                inputMode = InputMode.HANDWRITING,
                 padStrokes = restoredStrokes,
                 editingInsertIndex = index,
                 activeTargetLineIndex = null,

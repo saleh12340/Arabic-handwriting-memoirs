@@ -32,6 +32,11 @@ enum class DrawingTool {
     ERASER
 }
 
+enum class InputMode {
+    HANDWRITING,
+    KEYBOARD
+}
+
 enum class InkColor(
     val displayName: String,
     val lightArgb: Long,
@@ -99,8 +104,14 @@ data class LiftedToken(
     val height: Float = 0f,
     val baselineRatio: Float = 1f,
     val scaleFactor: Float = 0.78f,
-    val createdAt: Long = System.currentTimeMillis()
-)
+    val createdAt: Long = System.currentTimeMillis(),
+    val text: String? = null,
+    val textColorName: String = InkColor.BLACK.name,
+    val textThicknessName: String = StrokeThickness.MEDIUM.name
+) {
+    val isTypedText: Boolean
+        get() = type == WordTokenType.WORD && !text.isNullOrBlank()
+}
 
 enum class WordSizePreset(val scale: Float, val labelAr: String, val labelEn: String) {
     SMALL(0.68f, "صغير (مالي)", "Small (Ledger)"),

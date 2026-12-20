@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -34,15 +35,17 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Backspace
 import androidx.compose.material.icons.automirrored.rounded.KeyboardReturn
 import androidx.compose.material.icons.automirrored.rounded.Redo
 import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.ArrowUpward
 import androidx.compose.material.icons.rounded.AutoFixNormal
-import androidx.compose.material.icons.rounded.Backspace
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -54,6 +57,7 @@ import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
+import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
@@ -96,6 +100,8 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
@@ -105,6 +111,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
@@ -124,6 +131,7 @@ import com.example.engine.ThermalPrinterClient
 import com.example.model.AppSettings
 import com.example.model.DrawingTool
 import com.example.model.InkColor
+import com.example.model.InputMode
 import com.example.model.LiftedToken
 import com.example.model.PaperStyle
 import com.example.model.StrokeThickness
@@ -630,13 +638,18 @@ fun EditorScreen(
                     .fillMaxSize()
                     .padding(innerPadding)
                     .navigationBarsPadding()
+                    .imePadding()
                     .onGloballyPositioned { coords ->
                         rootOriginInWindow = coords.positionInRoot()
                     }
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     val padWeight = settings.padHeightFraction.coerceIn(0.24f, 0.38f)
-                    val paperWeight = (1f - padWeight).coerceIn(0.62f, 0.76f)
+                    val paperWeight = if (state.inputMode == InputMode.KEYBOARD) {
+                        1f
+                    } else {
+                        (1f - padWeight).coerceIn(0.62f, 0.76f)
+                    }
                     val totalPages = latestLayout?.totalPages ?: 1
                     val currentPage = estimateCurrentPageIndex().coerceIn(0, (totalPages - 1).coerceAtLeast(0))
 
@@ -1054,40 +1067,62 @@ fun EditorScreen(
 
                     // 4. Compact Drawing Toolbar (fixed, independent from paper scroll)
                     CompactDrawingToolbar(
+                        inputMode = state.inputMode,
                         activeTool = state.activeTool,
                         activeColor = state.activeInkColor,
                         activeThickness = state.activeThickness,
                         paperStyle = settings.paperStyle,
                         hasPadStrokes = state.padStrokes.isNotEmpty(),
+                        hasKeyboardText = state.keyboardDraft.isNotBlank(),
+                        onSelectInputMode = { viewModel.setInputMode(it) },
                         onSelectTool = { viewModel.selectTool(it) },
                         onSelectColor = { viewModel.selectInkColor(it) },
                         onSelectThickness = { viewModel.selectThickness(it) },
-                        onClearPad = { viewModel.clearPad() },
+                        onClearPad = {
+                            if (state.inputMode == InputMode.KEYBOARD) {
+                                viewModel.clearKeyboardDraft()
+                            } else {
+                                viewModel.clearPad()
+                            }
+                        },
                         onLiftNow = { viewModel.triggerLiftNow() }
                     )
 
-                    // 5. Spacious Magnified Writing Pad (fixed, independent from paper scroll)
-                    WritingPadCanvas(
-                        strokes = state.padStrokes,
-                        direction = state.direction,
-                        paperStyle = settings.paperStyle,
-                        activeTool = state.activeTool,
-                        liftProgress = state.liftProgress,
-                        isCountingDown = state.isCountingDown,
-                        onPadSizeChanged = {
-                            padSize = it
-                            viewModel.updatePadHeight(it.height.toFloat())
-                        },
-                        onStrokeStart = { pt -> viewModel.onPadStrokeStart(pt) },
-                        onStrokeMove = { pt -> viewModel.onPadStrokeMove(pt) },
-                        onStrokeEnd = { viewModel.onPadStrokeEnd(settings.autoLiftDelaySec) },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .weight(padWeight)
-                            .onGloballyPositioned { coords ->
-                                padOrigin = coords.positionInRoot()
-                            }
-                    )
+                    // 5. Magnified Writing Pad (default) OR Keyboard Typing Panel (secondary option)
+                    if (state.inputMode == InputMode.KEYBOARD) {
+                        KeyboardWritingPanel(
+                            draft = state.keyboardDraft,
+                            direction = state.direction,
+                            paperStyle = settings.paperStyle,
+                            onDraftChange = { viewModel.updateKeyboardDraft(it) },
+                            onClear = { viewModel.clearKeyboardDraft() },
+                            onCommit = { viewModel.commitKeyboardText() },
+                            onSwitchToHandwriting = { viewModel.setInputMode(InputMode.HANDWRITING) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        WritingPadCanvas(
+                            strokes = state.padStrokes,
+                            direction = state.direction,
+                            paperStyle = settings.paperStyle,
+                            activeTool = state.activeTool,
+                            liftProgress = state.liftProgress,
+                            isCountingDown = state.isCountingDown,
+                            onPadSizeChanged = {
+                                padSize = it
+                                viewModel.updatePadHeight(it.height.toFloat())
+                            },
+                            onStrokeStart = { pt -> viewModel.onPadStrokeStart(pt) },
+                            onStrokeMove = { pt -> viewModel.onPadStrokeMove(pt) },
+                            onStrokeEnd = { viewModel.onPadStrokeEnd(settings.autoLiftDelaySec) },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .weight(padWeight)
+                                .onGloballyPositioned { coords ->
+                                    padOrigin = coords.positionInRoot()
+                                }
+                        )
+                    }
                 }
 
                 // Flying Word-Lifter Overlay
@@ -1339,11 +1374,14 @@ private fun QuickNotebookActionPill(
 
 @Composable
 private fun CompactDrawingToolbar(
+    inputMode: InputMode,
     activeTool: DrawingTool,
     activeColor: InkColor,
     activeThickness: StrokeThickness,
     paperStyle: PaperStyle,
     hasPadStrokes: Boolean,
+    hasKeyboardText: Boolean,
+    onSelectInputMode: (InputMode) -> Unit,
     onSelectTool: (DrawingTool) -> Unit,
     onSelectColor: (InkColor) -> Unit,
     onSelectThickness: (StrokeThickness) -> Unit,
@@ -1351,6 +1389,8 @@ private fun CompactDrawingToolbar(
     onLiftNow: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isKeyboardMode = inputMode == InputMode.KEYBOARD
+    val hasActionableContent = if (isKeyboardMode) hasKeyboardText else hasPadStrokes
     Surface(
         color = MaterialTheme.colorScheme.surface,
         tonalElevation = 2.dp,
@@ -1365,13 +1405,13 @@ private fun CompactDrawingToolbar(
 
             val toolControls: @Composable () -> Unit = {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Pen / Eraser toggle (48.dp touch targets!)
+                    // Pen / Eraser / Keyboard toggle (48.dp touch targets!)
                     IconButton(
                         onClick = { onSelectTool(DrawingTool.PEN) },
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(
-                                if (activeTool == DrawingTool.PEN) {
+                                if (!isKeyboardMode && activeTool == DrawingTool.PEN) {
                                     MaterialTheme.colorScheme.primaryContainer
                                 } else Color.Transparent
                             )
@@ -1380,7 +1420,7 @@ private fun CompactDrawingToolbar(
                         Icon(
                             imageVector = Icons.Rounded.Edit,
                             contentDescription = strings.editorPenTool,
-                            tint = if (activeTool == DrawingTool.PEN) {
+                            tint = if (!isKeyboardMode && activeTool == DrawingTool.PEN) {
                                 MaterialTheme.colorScheme.primary
                             } else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
@@ -1391,7 +1431,7 @@ private fun CompactDrawingToolbar(
                         modifier = Modifier
                             .clip(CircleShape)
                             .background(
-                                if (activeTool == DrawingTool.ERASER) {
+                                if (!isKeyboardMode && activeTool == DrawingTool.ERASER) {
                                     MaterialTheme.colorScheme.errorContainer
                                 } else Color.Transparent
                             )
@@ -1400,8 +1440,32 @@ private fun CompactDrawingToolbar(
                         Icon(
                             imageVector = Icons.Rounded.AutoFixNormal,
                             contentDescription = strings.editorEraserTool,
-                            tint = if (activeTool == DrawingTool.ERASER) {
+                            tint = if (!isKeyboardMode && activeTool == DrawingTool.ERASER) {
                                 MaterialTheme.colorScheme.error
+                            } else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            onSelectInputMode(
+                                if (isKeyboardMode) InputMode.HANDWRITING else InputMode.KEYBOARD
+                            )
+                        },
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .background(
+                                if (isKeyboardMode) {
+                                    MaterialTheme.colorScheme.secondaryContainer
+                                } else Color.Transparent
+                            )
+                            .testTag("tool_keyboard_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Keyboard,
+                            contentDescription = strings.editorKeyboardMode,
+                            tint = if (isKeyboardMode) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
                             } else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -1409,7 +1473,7 @@ private fun CompactDrawingToolbar(
 
                     // 4 compact ink colors
                     InkColor.entries.forEach { ink ->
-                        val isSelected = ink == activeColor && activeTool == DrawingTool.PEN
+                        val isSelected = ink == activeColor && (isKeyboardMode || activeTool == DrawingTool.PEN)
                         val swatchColor = ink.colorForPaper(paperStyle)
                         Box(
                             contentAlignment = Alignment.Center,
@@ -1495,18 +1559,18 @@ private fun CompactDrawingToolbar(
                 ) {
                     IconButton(
                         onClick = onClearPad,
-                        enabled = hasPadStrokes,
+                        enabled = hasActionableContent,
                         modifier = Modifier.testTag("clear_pad_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.Backspace,
-                            contentDescription = strings.editorClearPad,
+                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                            contentDescription = if (isKeyboardMode) strings.keyboardClearButton else strings.editorClearPad,
                             modifier = Modifier.size(18.dp)
                         )
                     }
                     Button(
                         onClick = onLiftNow,
-                        enabled = hasPadStrokes,
+                        enabled = hasActionableContent,
                         shape = RoundedCornerShape(12.dp),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
                         colors = ButtonDefaults.buttonColors(
@@ -1520,7 +1584,7 @@ private fun CompactDrawingToolbar(
                         Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(3.dp))
                         Text(
-                            text = strings.editorLiftNow,
+                            text = if (isKeyboardMode) strings.keyboardAddButton else strings.editorLiftNow,
                             style = MaterialTheme.typography.labelMedium,
                             maxLines = 1
                         )
@@ -1562,3 +1626,142 @@ private fun CompactDrawingToolbar(
         }
     }
 }
+
+@Composable
+private fun KeyboardWritingPanel(
+    draft: String,
+    direction: WritingDirection,
+    paperStyle: PaperStyle,
+    onDraftChange: (String) -> Unit,
+    onClear: () -> Unit,
+    onCommit: () -> Unit,
+    onSwitchToHandwriting: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val strings = LocalAppStrings.current
+    val focusRequester = remember { FocusRequester() }
+    val layoutDir = if (direction == WritingDirection.RTL) LayoutDirection.Rtl else LayoutDirection.Ltr
+    val containerColor = if (paperStyle == PaperStyle.DARK_PAPER) {
+        Color(0xFF1F2633)
+    } else {
+        MaterialTheme.colorScheme.surfaceContainerLow
+    }
+
+    LaunchedEffect(Unit) {
+        delay(80)
+        runCatching { focusRequester.requestFocus() }
+    }
+
+    Surface(
+        color = containerColor,
+        tonalElevation = 2.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("keyboard_writing_panel")
+    ) {
+        CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
+            Column(
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                OutlinedTextField(
+                    value = draft,
+                    onValueChange = onDraftChange,
+                    placeholder = {
+                        Text(
+                            text = if (direction == WritingDirection.RTL) {
+                                strings.keyboardInputHintRtl
+                            } else {
+                                strings.keyboardInputHintLtr
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    },
+                    maxLines = 3,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                    keyboardActions = KeyboardActions(
+                        onSend = {
+                            if (draft.isNotBlank()) onCommit()
+                        }
+                    ),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester)
+                        .testTag("keyboard_note_input")
+                )
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    TextButton(
+                        onClick = onSwitchToHandwriting,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("switch_to_handwriting_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Edit,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = strings.editorHandwritingMode,
+                            maxLines = 1
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (draft.isNotBlank()) {
+                        TextButton(
+                            onClick = onClear,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("keyboard_clear_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Close,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = strings.keyboardClearButton,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Button(
+                        onClick = onCommit,
+                        enabled = draft.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("keyboard_add_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = strings.keyboardAddButton,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+

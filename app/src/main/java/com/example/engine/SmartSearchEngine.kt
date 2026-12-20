@@ -101,12 +101,19 @@ object SmartSearchEngine {
         val matches = mutableListOf<SmartSearchMatch>()
         for (notebook in notebooks) {
             val titleHit = matchesQuery(notebook.title, trimmed)
+            val typedWordsText = notebook.tokens
+                .mapNotNull { it.text?.takeIf { t -> t.isNotBlank() } }
+                .joinToString(" ")
             val matchedLines = notebook.lineNotes.entries
                 .sortedBy { it.key }
                 .filter { (_, noteText) -> matchesQuery(noteText, trimmed) }
 
             val combinedText = buildString {
                 append(notebook.title)
+                if (typedWordsText.isNotEmpty()) {
+                    append(' ')
+                    append(typedWordsText)
+                }
                 if (notebook.lineNotes.isNotEmpty()) {
                     append(' ')
                     append(notebook.lineNotes.values.joinToString(" "))
@@ -117,6 +124,8 @@ object SmartSearchEngine {
             if (titleHit || matchedLines.isNotEmpty() || combinedHit) {
                 val snippet = matchedLines.firstOrNull()?.let { (lineIdx, text) ->
                     "س${lineIdx + 1}: $text"
+                } ?: typedWordsText.takeIf { it.isNotEmpty() && matchesQuery(it, trimmed) }?.let {
+                    if (it.length > 48) it.take(48) + "…" else it
                 }
                 matches.add(
                     SmartSearchMatch(

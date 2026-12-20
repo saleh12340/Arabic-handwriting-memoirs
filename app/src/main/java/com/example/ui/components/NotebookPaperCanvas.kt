@@ -77,6 +77,7 @@ import com.example.engine.NotebookLayoutEngine
 import com.example.engine.NotebookLayoutResult
 import com.example.engine.PaperBackgroundRenderer
 import com.example.engine.PathSmoothing
+import com.example.engine.TypedTextRenderer
 import com.example.model.LiftedToken
 import com.example.model.PaperRuleColor
 import com.example.model.PaperStyle
@@ -415,21 +416,33 @@ fun NotebookPaperCanvas(
                                     )
                                 }
 
-                                for (stroke in placed.token.strokes) {
-                                    val strokeW = PathSmoothing.strokeWidthForNotebook(
+                                if (placed.token.isTypedText) {
+                                    TypedTextRenderer.drawTypedTokenOnComposeCanvas(
                                         drawScope = this,
-                                        thicknessName = stroke.thicknessName,
-                                        liftedWordScale = placed.token.scaleFactor
-                                    )
-                                    PathSmoothing.drawVectorStroke(
-                                        drawScope = this,
-                                        stroke = stroke,
-                                        paperStyle = paperStyle,
-                                        offsetX = placed.rect.left,
-                                        offsetY = placed.rect.top,
+                                        token = placed.token,
+                                        left = placed.rect.left,
+                                        top = placed.rect.top,
+                                        height = placed.rect.height,
                                         scale = placed.scale,
-                                        strokeWidthPx = strokeW
+                                        paperStyle = paperStyle
                                     )
+                                } else {
+                                    for (stroke in placed.token.strokes) {
+                                        val strokeW = PathSmoothing.strokeWidthForNotebook(
+                                            drawScope = this,
+                                            thicknessName = stroke.thicknessName,
+                                            liftedWordScale = placed.token.scaleFactor
+                                        )
+                                        PathSmoothing.drawVectorStroke(
+                                            drawScope = this,
+                                            stroke = stroke,
+                                            paperStyle = paperStyle,
+                                            offsetX = placed.rect.left,
+                                            offsetY = placed.rect.top,
+                                            scale = placed.scale,
+                                            strokeWidthPx = strokeW
+                                        )
+                                    }
                                 }
                             }
                         }
