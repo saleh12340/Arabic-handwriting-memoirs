@@ -117,9 +117,13 @@ fun WritingPadCanvas(
                     .pointerInput(Unit) {
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
+                            if (size.width <= 0 || size.height <= 0) return@awaitEachGesture
+                            val rawStartX = down.position.x
+                            val rawStartY = down.position.y
+                            if (!rawStartX.isFinite() || !rawStartY.isFinite()) return@awaitEachGesture
                             down.consume()
-                            val startX = down.position.x.coerceIn(0f, size.width.toFloat())
-                            val startY = down.position.y.coerceIn(0f, size.height.toFloat())
+                            val startX = rawStartX.coerceIn(0f, size.width.toFloat())
+                            val startY = rawStartY.coerceIn(0f, size.height.toFloat())
                             onStrokeStart(VecPoint(startX, startY))
 
                             while (true) {
@@ -131,20 +135,26 @@ fun WritingPadCanvas(
                                     break
                                 }
                                 change.consume()
+                                val maxW = size.width.toFloat().coerceAtLeast(0f)
+                                val maxH = size.height.toFloat().coerceAtLeast(0f)
                                 for (hist in change.historical) {
+                                    if (hist.position.x.isFinite() && hist.position.y.isFinite()) {
+                                        onStrokeMove(
+                                            VecPoint(
+                                                hist.position.x.coerceIn(0f, maxW),
+                                                hist.position.y.coerceIn(0f, maxH)
+                                            )
+                                        )
+                                    }
+                                }
+                                if (change.position.x.isFinite() && change.position.y.isFinite()) {
                                     onStrokeMove(
                                         VecPoint(
-                                            hist.position.x.coerceIn(0f, size.width.toFloat()),
-                                            hist.position.y.coerceIn(0f, size.height.toFloat())
+                                            change.position.x.coerceIn(0f, maxW),
+                                            change.position.y.coerceIn(0f, maxH)
                                         )
                                     )
                                 }
-                                onStrokeMove(
-                                    VecPoint(
-                                        change.position.x.coerceIn(0f, size.width.toFloat()),
-                                        change.position.y.coerceIn(0f, size.height.toFloat())
-                                    )
-                                )
                             }
                         }
                     }

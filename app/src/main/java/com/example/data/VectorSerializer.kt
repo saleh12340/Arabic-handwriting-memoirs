@@ -22,29 +22,50 @@ object VectorSerializer {
     )
     private val lineNotesAdapter: JsonAdapter<Map<String, String>> = moshi.adapter(lineNotesType)
 
+    private fun sanitizeStroke(stroke: com.example.model.VectorStroke): com.example.model.VectorStroke {
+        val cleanPoints = stroke.points.filter { it.x.isFinite() && it.y.isFinite() }
+        return stroke.copy(points = cleanPoints)
+    }
+
+    private fun sanitizeToken(token: com.example.model.LiftedToken): com.example.model.LiftedToken {
+        return token.copy(
+            strokes = token.strokes.map(::sanitizeStroke).filter { it.points.isNotEmpty() },
+            width = if (token.width.isFinite()) token.width else 0f,
+            height = if (token.height.isFinite()) token.height else 0f,
+            baselineRatio = if (token.baselineRatio.isFinite()) token.baselineRatio else 1f,
+            scaleFactor = if (token.scaleFactor.isFinite()) token.scaleFactor else 0.78f
+        )
+    }
+
     fun serialize(tokens: List<LiftedToken>): String {
-        return tokenAdapter.toJson(tokens) ?: "[]"
+        val clean = tokens.map(::sanitizeToken)
+        return runCatching { tokenAdapter.toJson(clean) }.getOrNull() ?: "[]"
     }
 
     fun deserialize(json: String): List<LiftedToken> {
         if (json.isBlank()) return emptyList()
-        return runCatching { tokenAdapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+        return runCatching {
+            (tokenAdapter.fromJson(json) ?: emptyList()).map(::sanitizeToken)
+        }.getOrDefault(emptyList())
     }
 
     fun serializeStrokes(strokes: List<VectorStroke>): String {
-        return strokeAdapter.toJson(strokes) ?: "[]"
+        val clean = strokes.map(::sanitizeStroke).filter { it.points.isNotEmpty() }
+        return runCatching { strokeAdapter.toJson(clean) }.getOrNull() ?: "[]"
     }
 
     fun deserializeStrokes(json: String): List<VectorStroke> {
         if (json.isBlank()) return emptyList()
-        return runCatching { strokeAdapter.fromJson(json) ?: emptyList() }.getOrDefault(emptyList())
+        return runCatching {
+            (strokeAdapter.fromJson(json) ?: emptyList()).map(::sanitizeStroke).filter { it.points.isNotEmpty() }
+        }.getOrDefault(emptyList())
     }
 
     fun serializeLineNotes(notes: Map<Int, String>): String {
         val stringMap = notes.entries
             .filter { it.value.isNotBlank() }
             .associate { it.key.toString() to it.value.trim() }
-        return lineNotesAdapter.toJson(stringMap) ?: "{}"
+        return runCatching { lineNotesAdapter.toJson(stringMap) }.getOrNull() ?: "{}"
     }
 
     fun deserializeLineNotes(json: String): Map<Int, String> {

@@ -90,7 +90,7 @@ class EditorViewModel(
 
     init {
         viewModelScope.launch {
-            val loaded = notebookRepository.getNotebook(notebookId)
+            val loaded = runCatching { notebookRepository.getNotebook(notebookId) }.getOrNull()
             if (loaded != null) {
                 createdAt = loaded.createdAt
                 latestScrollY = loaded.lastScrollY
@@ -399,6 +399,7 @@ class EditorViewModel(
     }
 
     fun onPadStrokeStart(point: VecPoint) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
         if (_uiState.value.activeTool == DrawingTool.ERASER) {
             isTouchingPad = true
             cancelCountdown()
@@ -424,6 +425,7 @@ class EditorViewModel(
     }
 
     fun onPadStrokeMove(point: VecPoint) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
         if (_uiState.value.activeTool == DrawingTool.ERASER) {
             eraseNearPoint(point)
             return
@@ -761,11 +763,13 @@ class EditorViewModel(
             delay(350L)
             val state = _uiState.value
             if (!state.isLoaded) return@launch
-            notebookRepository.saveDraftAndScroll(
-                id = state.notebookId,
-                lastScrollY = latestScrollY,
-                draftPadStrokes = state.padStrokes
-            )
+            runCatching {
+                notebookRepository.saveDraftAndScroll(
+                    id = state.notebookId,
+                    lastScrollY = latestScrollY,
+                    draftPadStrokes = state.padStrokes
+                )
+            }
         }
     }
 
@@ -773,15 +777,17 @@ class EditorViewModel(
         val state = _uiState.value
         if (!state.isLoaded) return
         viewModelScope.launch {
-            notebookRepository.updateNotebookContent(
-                id = state.notebookId,
-                title = state.title,
-                direction = state.direction,
-                tokens = state.tokens,
-                lastScrollY = latestScrollY,
-                lineNotes = state.lineNotes,
-                draftPadStrokes = state.padStrokes
-            )
+            runCatching {
+                notebookRepository.updateNotebookContent(
+                    id = state.notebookId,
+                    title = state.title,
+                    direction = state.direction,
+                    tokens = state.tokens,
+                    lastScrollY = latestScrollY,
+                    lineNotes = state.lineNotes,
+                    draftPadStrokes = state.padStrokes
+                )
+            }
         }
     }
 

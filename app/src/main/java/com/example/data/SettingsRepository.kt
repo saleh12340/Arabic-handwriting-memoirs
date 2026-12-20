@@ -17,10 +17,17 @@ import com.example.model.ThemeMode
 import com.example.model.ThermalConnectionType
 import com.example.model.ThermalPrinterSettings
 import com.example.model.WritingDirection
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import androidx.datastore.preferences.core.emptyPreferences
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.map
+import java.io.IOException
 
-private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "inklift_settings")
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "inklift_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() }
+)
 
 class SettingsRepository(private val context: Context) {
 
@@ -58,7 +65,11 @@ class SettingsRepository(private val context: Context) {
         val THERMAL_LAST_SUCCESS_SUMMARY = stringPreferencesKey("thermal_last_success_summary")
     }
 
-    val settingsFlow: Flow<AppSettings> = context.settingsDataStore.data.map { prefs ->
+    private val safePrefsFlow: Flow<Preferences> = context.settingsDataStore.data.catch { e ->
+        if (e is IOException) emit(emptyPreferences()) else throw e
+    }
+
+    val settingsFlow: Flow<AppSettings> = safePrefsFlow.map { prefs ->
         AppSettings(
             autoLiftDelaySec = (prefs[Keys.AUTO_LIFT_DELAY] ?: 1.2f).coerceIn(0.5f, 3.0f),
             defaultDirection = prefs[Keys.DEFAULT_DIRECTION]
@@ -85,7 +96,7 @@ class SettingsRepository(private val context: Context) {
         )
     }
 
-    val thermalSettingsFlow: Flow<ThermalPrinterSettings> = context.settingsDataStore.data.map { prefs ->
+    val thermalSettingsFlow: Flow<ThermalPrinterSettings> = safePrefsFlow.map { prefs ->
         ThermalPrinterSettings(
             savedPrinterName = prefs[Keys.THERMAL_PRINTER_NAME].orEmpty(),
             savedPrinterAddress = prefs[Keys.THERMAL_PRINTER_ADDRESS].orEmpty(),

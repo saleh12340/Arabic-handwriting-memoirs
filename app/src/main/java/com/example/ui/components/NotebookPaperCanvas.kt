@@ -133,7 +133,9 @@ fun NotebookPaperCanvas(
     // Center-anchored zoom state: keeps page horizontally centered while zooming
     var zoomScale by remember { mutableFloatStateOf(1f) }
     val transformState = rememberTransformableState { zoomChange, _, _ ->
-        zoomScale = (zoomScale * zoomChange).coerceIn(0.80f, 1.75f)
+        if (zoomChange.isFinite() && zoomChange > 0f) {
+            zoomScale = (zoomScale * zoomChange).coerceIn(0.80f, 1.75f)
+        }
     }
 
     val infiniteTransition = rememberInfiniteTransition(label = "cursorPulse")
@@ -447,10 +449,10 @@ fun NotebookPaperCanvas(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
                                     .offset {
-                                        IntOffset(
-                                            badgeX.roundToInt(),
-                                            (lineCenterY - with(density) { 12.dp.toPx() }).roundToInt()
-                                        )
+                                        val safeX = if (badgeX.isFinite()) badgeX.roundToInt() else 0
+                                        val rawY = lineCenterY - with(density) { 12.dp.toPx() }
+                                        val safeY = if (rawY.isFinite()) rawY.roundToInt() else 0
+                                        IntOffset(safeX, safeY)
                                     }
                                     .minimumInteractiveComponentSize()
                                     .size(24.dp)
@@ -501,7 +503,11 @@ fun NotebookPaperCanvas(
                             enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.9f, animationSpec = tween(150)),
                             exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.9f, animationSpec = tween(120)),
                             modifier = Modifier.offset {
-                                if (selectedPlaced == null) {
+                                if (selectedPlaced == null ||
+                                    !selectedPlaced.rect.center.x.isFinite() ||
+                                    !selectedPlaced.rect.top.isFinite() ||
+                                    !selectedPlaced.rect.bottom.isFinite()
+                                ) {
                                     IntOffset.Zero
                                 } else {
                                     val menuWidthPx = with(density) { 316.dp.roundToPx() }

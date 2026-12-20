@@ -84,6 +84,12 @@ fun InkLiftAppRoot() {
         InkLiftTheme(themeMode = settings.themeMode, isArabic = isArabic) {
             val navController = rememberNavController()
 
+            val safePopBackStack: () -> Unit = {
+                if (navController.previousBackStackEntry != null) {
+                    navController.popBackStack()
+                }
+            }
+
             NavHost(
                 navController = navController,
                 startDestination = NavRoutes.ROUTE_SPLASH,
@@ -93,8 +99,10 @@ fun InkLiftAppRoot() {
                 composable(NavRoutes.ROUTE_SPLASH) {
                     SplashScreen(
                         onFinished = {
-                            navController.navigate(NavRoutes.ROUTE_HOME) {
-                                popUpTo(NavRoutes.ROUTE_SPLASH) { inclusive = true }
+                            runCatching {
+                                navController.navigate(NavRoutes.ROUTE_HOME) {
+                                    popUpTo(NavRoutes.ROUTE_SPLASH) { inclusive = true }
+                                }
                             }
                         }
                     )
@@ -107,17 +115,23 @@ fun InkLiftAppRoot() {
                         onSearchChange = mainViewModel::updateSearchQuery,
                         onToggleViewMode = mainViewModel::toggleViewMode,
                         onOpenNotebook = { noteId ->
-                            navController.navigate(NavRoutes.editorRoute(noteId))
+                            runCatching {
+                                navController.navigate(NavRoutes.editorRoute(noteId))
+                            }
                         },
                         onCreateNotebook = { title, direction ->
                             mainViewModel.createNotebook(title, direction) { createdId ->
-                                navController.navigate(NavRoutes.editorRoute(createdId))
+                                runCatching {
+                                    navController.navigate(NavRoutes.editorRoute(createdId))
+                                }
                             }
                         },
                         onRenameNotebook = mainViewModel::renameNotebook,
                         onDeleteNotebook = mainViewModel::deleteNotebook,
                         onOpenSettings = {
-                            navController.navigate(NavRoutes.ROUTE_SETTINGS)
+                            runCatching {
+                                navController.navigate(NavRoutes.ROUTE_SETTINGS)
+                            }
                         }
                     )
                 }
@@ -140,13 +154,17 @@ fun InkLiftAppRoot() {
                         printerClient = app.thermalPrinterClient,
                         viewModel = editorViewModel,
                         onOpenThermalPrint = { selectedLines ->
-                            navController.navigate(NavRoutes.thermalRoute(noteId, selectedLines))
+                            runCatching {
+                                navController.navigate(NavRoutes.thermalRoute(noteId, selectedLines))
+                            }
                         },
                         onOpenSettings = {
-                            navController.navigate(NavRoutes.ROUTE_SETTINGS)
+                            runCatching {
+                                navController.navigate(NavRoutes.ROUTE_SETTINGS)
+                            }
                         },
                         onRecordSuccessfulPrint = mainViewModel::recordLastSuccessfulPrint,
-                        onBack = { navController.popBackStack() }
+                        onBack = safePopBackStack
                     )
                 }
 
@@ -170,7 +188,10 @@ fun InkLiftAppRoot() {
                         initialValue = false to null,
                         key1 = noteId
                     ) {
-                        value = true to app.notebookRepository.getNotebook(noteId)
+                        val loaded = runCatching {
+                            app.notebookRepository.getNotebook(noteId)
+                        }.getOrNull()
+                        value = true to loaded
                     }
 
                     val (isLoaded, notebook) = loadedNotebook
@@ -191,11 +212,11 @@ fun InkLiftAppRoot() {
                             onSavePrinter = mainViewModel::saveThermalPrinter,
                             onSaveThermalSettings = mainViewModel::saveThermalSettings,
                             onRecordSuccessfulPrint = mainViewModel::recordLastSuccessfulPrint,
-                            onBack = { navController.popBackStack() }
+                            onBack = safePopBackStack
                         )
                     } else {
                         LaunchedEffect(noteId) {
-                            navController.popBackStack()
+                            safePopBackStack()
                         }
                     }
                 }
@@ -215,7 +236,7 @@ fun InkLiftAppRoot() {
                         onLineTouchBandScaleChange = mainViewModel::setLineTouchBandScale,
                         onThemeModeChange = mainViewModel::setThemeMode,
                         onAppLanguageChange = mainViewModel::setAppLanguage,
-                        onBack = { navController.popBackStack() }
+                        onBack = safePopBackStack
                     )
                 }
             }

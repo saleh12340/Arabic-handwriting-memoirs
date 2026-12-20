@@ -389,12 +389,15 @@ fun EditorScreen(
                 flyingWords.add(animState)
 
                 launch {
-                    animState.progress.animateTo(
-                        targetValue = 1f,
-                        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
-                    )
-                    hiddenTokenIds.remove(event.token.id)
-                    flyingWords.remove(animState)
+                    try {
+                        animState.progress.animateTo(
+                            targetValue = 1f,
+                            animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing)
+                        )
+                    } finally {
+                        hiddenTokenIds.remove(event.token.id)
+                        flyingWords.remove(animState)
+                    }
                 }
             }
         }
@@ -921,9 +924,17 @@ fun EditorScreen(
                             editingInsertIndex = state.editingInsertIndex,
                             hiddenTokenIds = hiddenTokenIds.toSet(),
                             scrollState = notebookScrollState,
-                            onCanvasWidthMeasured = { notebookCanvasWidthPx = it },
+                            onCanvasWidthMeasured = { measured ->
+                                if (kotlin.math.abs(notebookCanvasWidthPx - measured) > 0.5f) {
+                                    notebookCanvasWidthPx = measured
+                                }
+                            },
                             onSheetOriginMeasured = { notebookSheetOrigin = it },
-                            onLayoutComputed = { latestLayout = it },
+                            onLayoutComputed = { computed ->
+                                if (latestLayout !== computed) {
+                                    latestLayout = computed
+                                }
+                            },
                             onWordTapped = { tokenId -> viewModel.selectToken(tokenId) },
                             onLineTappedAtPosition = { target -> viewModel.selectLineAtTap(target) },
                             onLineToggleSelect = { lineIdx -> viewModel.toggleLineSelection(lineIdx) },

@@ -9,12 +9,14 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.cancellation.CancellationException
 import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
@@ -178,6 +180,10 @@ class ThermalPrintJobRunner(
                     isConnectionLost = true
                 )
             }
+        } catch (ce: CancellationException) {
+            lastJobAborted.set(true)
+            ThermalPrintDiagnostics.record(jobId, builtBytes, "CANCELLED")
+            ThermalPrintResult.Stopped
         } catch (se: SecurityException) {
             lastJobAborted.set(true)
             ThermalPrintDiagnostics.record(jobId, builtBytes, "ERROR_PERMISSION")
@@ -193,14 +199,21 @@ class ThermalPrintJobRunner(
                 isConnectionLost = true
             )
         } finally {
-            runCatching { connection?.close() }
-            activeConnection = null
-            stopRequested.set(false)
-            if (postCloseCooldownMs > 0L) {
-                delay(postCloseCooldownMs)
+            try {
+                runCatching { connection?.close() }
+                activeConnection = null
+                stopRequested.set(false)
+                if (postCloseCooldownMs > 0L) {
+                    withContext(NonCancellable) {
+                        delay(postCloseCooldownMs)
+                    }
+                }
+            } finally {
+                isActive.set(false)
+                if (jobMutex.isLocked) {
+                    runCatching { jobMutex.unlock() }
+                }
             }
-            isActive.set(false)
-            jobMutex.unlock()
         }
     }
 }
@@ -285,7 +298,9 @@ class ThermalPrinterClient(private val context: Context) {
 
     fun isBluetoothAvailable(): Boolean = bluetoothAdapter() != null
 
-    fun isBluetoothEnabled(): Boolean = bluetoothAdapter()?.isEnabled == true
+    fun isBluetoothEnabled(): Boolean = runCatching {
+        bluetoothAdapter()?.isEnabled == true
+    }.getOrDefault(false)
 
     @SuppressLint("MissingPermission")
     fun listPairedPrinters(): List<PairedPrinterDevice> {
@@ -339,7 +354,8 @@ class ThermalPrinterClient(private val context: Context) {
             _status.value = PrintJobStatus.Error(err.message)
             return err
         }
-        if (!adapter.isEnabled) {
+        val btEnabled = runCatching { adapter.isEnabled }.getOrDefault(false)
+        if (!btEnabled) {
             val err = ThermalPrintResult.Error(
                 message = "البلوتوث متوقف — شغّل البلوتوث لإعادة الاتصال بالطابعة",
                 isConnectionLost = true

@@ -59,7 +59,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -202,36 +201,25 @@ fun ThermalPrintScreen(
     }
 
     // Preview-only bitmap (isolated completely from the print job path!)
+    // Do NOT manually recycle bitmaps held by Compose Image/RenderThread or share coroutines.
     LaunchedEffect(notebook.tokens, notebook.direction, settings, printOptions) {
-        val rendered = withContext(Dispatchers.Default) {
-            val (slice, _) = ThermalPrintEngine.selectTokensToPrint(
-                tokens = notebook.tokens,
-                direction = notebook.direction,
-                settings = settings,
-                options = printOptions
-            )
-            ThermalPrintEngine.renderThermalBitmap(
-                tokens = slice,
-                direction = notebook.direction,
-                settings = settings,
-                options = printOptions
-            )
-        }
-        val old = previewResult
-        previewResult = rendered
-        if (old != null && old.bitmap !== rendered.bitmap && !old.bitmap.isRecycled) {
-            old.bitmap.recycle()
-        }
-    }
-
-    // Only recycle our local UI preview bitmap; NEVER abort an active Bluetooth print on navigate back!
-    DisposableEffect(Unit) {
-        onDispose {
-            val bmp = previewResult?.bitmap
-            if (bmp != null && !bmp.isRecycled) {
-                bmp.recycle()
+        val rendered = runCatching {
+            withContext(Dispatchers.Default) {
+                val (slice, _) = ThermalPrintEngine.selectTokensToPrint(
+                    tokens = notebook.tokens,
+                    direction = notebook.direction,
+                    settings = settings,
+                    options = printOptions
+                )
+                ThermalPrintEngine.renderThermalBitmap(
+                    tokens = slice,
+                    direction = notebook.direction,
+                    settings = settings,
+                    options = printOptions
+                )
             }
-        }
+        }.getOrNull()
+        previewResult = rendered
     }
 
     val isArabic = settings.appLanguage == AppLanguage.ARABIC

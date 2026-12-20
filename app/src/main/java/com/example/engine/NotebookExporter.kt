@@ -27,7 +27,7 @@ object NotebookExporter {
         notebook: Notebook,
         settings: AppSettings,
         format: ExportFormat
-    ) {
+    ): Result<Unit> = runCatching {
         val file = withContext(Dispatchers.IO) {
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
             val safeTitle = notebook.title
@@ -38,10 +38,15 @@ object NotebookExporter {
                 ExportFormat.PNG -> {
                     val bitmap = renderNotebookBitmap(notebook, settings)
                     val outFile = File(exportDir, "${safeTitle}.png")
-                    FileOutputStream(outFile).use { stream ->
-                        bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                    try {
+                        FileOutputStream(outFile).use { stream ->
+                            bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                        }
+                    } finally {
+                        if (!bitmap.isRecycled) {
+                            bitmap.recycle()
+                        }
                     }
-                    bitmap.recycle()
                     outFile
                 }
 
@@ -65,22 +70,38 @@ object NotebookExporter {
             putExtra(Intent.EXTRA_SUBJECT, notebook.title)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, "Share ${notebook.title}"))
+        val chooser = Intent.createChooser(shareIntent, "Share ${notebook.title}").apply {
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
     }
 
     suspend fun shareThermalBitmap(
         context: Context,
         bitmap: Bitmap,
         name: String = "thermal_note"
-    ) {
+    ): Result<Unit> = runCatching {
+        if (bitmap.isRecycled) {
+            error("Preview bitmap is no longer available")
+        }
+        val copy = bitmap.copy(bitmap.config ?: Bitmap.Config.ARGB_8888, false)
+            ?: error("Could not copy preview bitmap")
         val file = withContext(Dispatchers.IO) {
-            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
-            val safeName = name.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "thermal_note" }
-            val outFile = File(exportDir, "${safeName}_thermal.png")
-            FileOutputStream(outFile).use { stream ->
-                bitmap.compress(Bitmap.CompressFormat.PNG, 100, stream)
+            try {
+                val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+                val safeName = name.replace(Regex("[^A-Za-z0-9_\\-]"), "_").ifBlank { "thermal_note" }
+                val outFile = File(exportDir, "${safeName}_thermal.png")
+                FileOutputStream(outFile).use { stream ->
+                    copy.compress(Bitmap.CompressFormat.PNG, 100, stream)
+                }
+                outFile
+            } finally {
+                if (!copy.isRecycled) {
+                    copy.recycle()
+                }
             }
-            outFile
         }
         val uri = FileProvider.getUriForFile(
             context,
@@ -92,7 +113,12 @@ object NotebookExporter {
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        context.startActivity(Intent.createChooser(shareIntent, name))
+        val chooser = Intent.createChooser(shareIntent, name).apply {
+            if (context !is android.app.Activity) {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+        }
+        context.startActivity(chooser)
     }
 
     private fun renderNotebookBitmap(notebook: Notebook, settings: AppSettings): Bitmap {
@@ -119,7 +145,8 @@ object NotebookExporter {
         )
 
         val totalLines = layout.totalLines.coerceAtLeast(10)
-        val height = (topHeaderHeight + totalLines * lineHeightPx + 120f).toInt().coerceAtLeast(1800)
+        // Cap export height to avoid OutOfMemoryError on very long notebooks
+        val height = (topHeaderHeight + totalLines * lineHeightPx + 120f).toInt().coerceIn(1800, 8192)
 
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
@@ -167,46 +194,49 @@ object NotebookExporter {
         val pageCount = ((layout.totalLines - 1) / linesPerPage + 1).coerceAtLeast(1)
 
         val document = PdfDocument()
-        for (pageIdx in 0 until pageCount) {
-            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx + 1).create()
-            val page = document.startPage(pageInfo)
-            val canvas = page.canvas
-            val startLine = pageIdx * linesPerPage
-            val endLine = startLine + linesPerPage
+        try {
+            for (pageIdx in 0 until pageCount) {
+                val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx + 1).create()
+                val page = document.startPage(pageInfo)
+                val canvas = page.canvas
+                val startLine = pageIdx * linesPerPage
+                val endLine = startLine + linesPerPage
 
-            val pagePlaced = layout.placedWords.filter { it.lineIndex in startLine until endLine }
-                .map { placed ->
-                    val shiftedY = startLine * lineHeightPx
-                    placed.copy(
-                        rect = androidx.compose.ui.geometry.Rect(
-                            left = placed.rect.left,
-                            top = placed.rect.top - shiftedY,
-                            right = placed.rect.right,
-                            bottom = placed.rect.bottom - shiftedY
+                val pagePlaced = layout.placedWords.filter { it.lineIndex in startLine until endLine }
+                    .map { placed ->
+                        val shiftedY = startLine * lineHeightPx
+                        placed.copy(
+                            rect = androidx.compose.ui.geometry.Rect(
+                                left = placed.rect.left,
+                                top = placed.rect.top - shiftedY,
+                                right = placed.rect.right,
+                                bottom = placed.rect.bottom - shiftedY
+                            )
                         )
-                    )
-                }
+                    }
 
-            drawNotebookOnAndroidCanvas(
-                canvas = canvas,
-                width = pageWidth.toFloat(),
-                height = pageHeight.toFloat(),
-                notebook = notebook,
-                settings = settings,
-                layout = layout.copy(placedWords = pagePlaced),
-                lineHeightPx = lineHeightPx,
-                topHeaderHeight = topHeaderHeight,
-                horizontalPad = horizontalPad,
-                densityScale = densityScale,
-                pageLabel = if (pageCount > 1) "Page ${pageIdx + 1} / $pageCount" else null
-            )
-            document.finishPage(page)
-        }
+                drawNotebookOnAndroidCanvas(
+                    canvas = canvas,
+                    width = pageWidth.toFloat(),
+                    height = pageHeight.toFloat(),
+                    notebook = notebook,
+                    settings = settings,
+                    layout = layout.copy(placedWords = pagePlaced),
+                    lineHeightPx = lineHeightPx,
+                    topHeaderHeight = topHeaderHeight,
+                    horizontalPad = horizontalPad,
+                    densityScale = densityScale,
+                    pageLabel = if (pageCount > 1) "Page ${pageIdx + 1} / $pageCount" else null
+                )
+                document.finishPage(page)
+            }
 
-        FileOutputStream(outFile).use { stream ->
-            document.writeTo(stream)
+            FileOutputStream(outFile).use { stream ->
+                document.writeTo(stream)
+            }
+        } finally {
+            document.close()
         }
-        document.close()
     }
 
     private fun drawNotebookOnAndroidCanvas(

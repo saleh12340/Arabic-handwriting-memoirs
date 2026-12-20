@@ -78,81 +78,81 @@ class MainViewModel(
 
     fun createNotebook(title: String, direction: WritingDirection, onCreated: (String) -> Unit) {
         viewModelScope.launch {
-            val created = notebookRepository.createNotebook(title, direction)
-            onCreated(created.id)
+            runCatching { notebookRepository.createNotebook(title, direction) }
+                .onSuccess { created -> onCreated(created.id) }
         }
     }
 
     fun renameNotebook(id: String, newTitle: String) {
         viewModelScope.launch {
-            notebookRepository.renameNotebook(id, newTitle)
+            runCatching { notebookRepository.renameNotebook(id, newTitle) }
         }
     }
 
     fun deleteNotebook(id: String) {
         viewModelScope.launch {
-            notebookRepository.deleteNotebook(id)
+            runCatching { notebookRepository.deleteNotebook(id) }
         }
     }
 
     fun setAutoLiftDelay(delaySec: Float) {
-        viewModelScope.launch { settingsRepository.setAutoLiftDelay(delaySec) }
+        viewModelScope.launch { runCatching { settingsRepository.setAutoLiftDelay(delaySec) } }
     }
 
     fun setDefaultDirection(direction: WritingDirection) {
-        viewModelScope.launch { settingsRepository.setDefaultDirection(direction) }
+        viewModelScope.launch { runCatching { settingsRepository.setDefaultDirection(direction) } }
     }
 
     fun setPaperStyle(style: PaperStyle) {
-        viewModelScope.launch { settingsRepository.setPaperStyle(style) }
+        viewModelScope.launch { runCatching { settingsRepository.setPaperStyle(style) } }
     }
 
     fun setPaperRuleColor(ruleColor: PaperRuleColor) {
-        viewModelScope.launch { settingsRepository.setPaperRuleColor(ruleColor) }
+        viewModelScope.launch { runCatching { settingsRepository.setPaperRuleColor(ruleColor) } }
     }
 
     fun setPaperWidthScale(scale: Float) {
-        viewModelScope.launch { settingsRepository.setPaperWidthScale(scale) }
+        viewModelScope.launch { runCatching { settingsRepository.setPaperWidthScale(scale) } }
     }
 
     fun setWordSpacing(spacingDp: Float) {
-        viewModelScope.launch { settingsRepository.setWordSpacing(spacingDp) }
+        viewModelScope.launch { runCatching { settingsRepository.setWordSpacing(spacingDp) } }
     }
 
     fun setLiftedWordScale(scale: Float) {
-        viewModelScope.launch { settingsRepository.setLiftedWordScale(scale) }
+        viewModelScope.launch { runCatching { settingsRepository.setLiftedWordScale(scale) } }
     }
 
     fun setLineHeightScale(scale: Float) {
-        viewModelScope.launch { settingsRepository.setLineHeightScale(scale) }
+        viewModelScope.launch { runCatching { settingsRepository.setLineHeightScale(scale) } }
     }
 
     fun setPadHeightFraction(fraction: Float) {
-        viewModelScope.launch { settingsRepository.setPadHeightFraction(fraction) }
+        viewModelScope.launch { runCatching { settingsRepository.setPadHeightFraction(fraction) } }
     }
 
     fun setLineTouchBandScale(scale: Float) {
-        viewModelScope.launch { settingsRepository.setLineTouchBandScale(scale) }
+        viewModelScope.launch { runCatching { settingsRepository.setLineTouchBandScale(scale) } }
     }
 
     fun setThemeMode(mode: ThemeMode) {
-        viewModelScope.launch { settingsRepository.setThemeMode(mode) }
+        viewModelScope.launch { runCatching { settingsRepository.setThemeMode(mode) } }
     }
 
     fun setAppLanguage(language: AppLanguage) {
-        viewModelScope.launch { settingsRepository.setAppLanguage(language) }
+        viewModelScope.launch { runCatching { settingsRepository.setAppLanguage(language) } }
     }
 
     fun saveThermalPrinter(name: String, address: String) {
-        viewModelScope.launch { settingsRepository.saveThermalPrinter(name, address) }
+        viewModelScope.launch { runCatching { settingsRepository.saveThermalPrinter(name, address) } }
     }
 
     fun saveThermalSettings(updated: ThermalPrinterSettings) {
-        viewModelScope.launch { settingsRepository.saveThermalSettings(updated) }
+        viewModelScope.launch { runCatching { settingsRepository.saveThermalSettings(updated) } }
     }
 
     fun recordLastSuccessfulPrint(summary: String) {
-        viewModelScope.launch { settingsRepository.recordLastSuccessfulPrint(summary) }
+        viewModelScope.launch { runCatching { settingsRepository.recordLastSuccessfulPrint(summary) } }
     }
 
     class Factory(
