@@ -1,8 +1,12 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.CornerRadius
@@ -23,6 +27,8 @@ import com.example.model.PaperStyle
 import com.example.model.VirtualPenSettings
 import kotlin.math.hypot
 
+private class PenPoseCache(var lastState: VirtualPenVisualState = VirtualPenVisualState())
+
 /**
  * Pure visual overlay rendering the Smart Virtual Mediator Pen inside the writing pad bounds.
  * Completely non-interactive (passes all touch events straight through) and strictly excluded
@@ -36,20 +42,34 @@ fun VirtualPenOverlay(
     paperStyle: PaperStyle,
     modifier: Modifier = Modifier
 ) {
+    val liveState = stateProvider()
+    val poseCache = remember { PenPoseCache() }
+    if (liveState.isActive && liveState.tipX.isFinite() && liveState.tipY.isFinite()) {
+        poseCache.lastState = liveState
+    }
+
+    val penAlpha by animateFloatAsState(
+        targetValue = if (liveState.isActive && settings.showPenVisual) 1f else 0f,
+        animationSpec = tween(durationMillis = if (liveState.isActive) 55 else 150),
+        label = "virtualPenAlpha"
+    )
+
     Canvas(
         modifier = modifier
             .fillMaxSize()
             .clipToBounds()
     ) {
-        val state = stateProvider()
-        if (!state.isActive || !settings.showPenVisual) return@Canvas
+        val alpha = penAlpha
+        if (alpha <= 0.01f || !settings.showPenVisual) return@Canvas
+        val drawState = if (liveState.isActive) liveState else poseCache.lastState
 
         drawVirtualMediatorPen(
             drawScope = this,
-            state = state,
+            state = drawState,
             sizeScale = settings.penSizeScale.coerceIn(0.70f, 1.45f),
             inkColor = activeInkColor.colorForPaper(paperStyle),
-            isDarkPad = paperStyle == PaperStyle.DARK_PAPER
+            isDarkPad = paperStyle == PaperStyle.DARK_PAPER,
+            alpha = alpha
         )
     }
 }
@@ -59,7 +79,8 @@ private fun drawVirtualMediatorPen(
     state: VirtualPenVisualState,
     sizeScale: Float,
     inkColor: Color,
-    isDarkPad: Boolean
+    isDarkPad: Boolean,
+    alpha: Float
 ) = with(drawScope) {
     if (!state.tipX.isFinite() || !state.tipY.isFinite()) return@with
 
@@ -69,35 +90,33 @@ private fun drawVirtualMediatorPen(
 
     // Subtle mediator guide tether showing how the pen tip is lifted away from the finger
     if (gap > 6.dp.toPx()) {
-        val tetherColor = if (isDarkPad) {
-            Color(0xFF60A5FA).copy(alpha = 0.42f)
-        } else {
-            Color(0xFF1D4ED8).copy(alpha = 0.30f)
-        }
+        val baseTether = if (isDarkPad) 0.40f else 0.28f
+        val tetherColor = (if (isDarkPad) Color(0xFF60A5FA) else Color(0xFF1D4ED8))
+            .copy(alpha = baseTether * alpha)
         drawLine(
             color = tetherColor,
             start = finger,
             end = tip,
-            strokeWidth = 1.4.dp.toPx(),
+            strokeWidth = 1.3.dp.toPx(),
             cap = StrokeCap.Round,
             pathEffect = PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f)
         )
         drawCircle(
             color = tetherColor.copy(alpha = tetherColor.alpha * 0.65f),
-            radius = 5.5.dp.toPx(),
+            radius = 5.0.dp.toPx(),
             center = finger,
-            style = Stroke(width = 1.2.dp.toPx())
+            style = Stroke(width = 1.1.dp.toPx())
         )
     }
 
-    // Soft contact glow halo around the active writing tip
-    val glowRadius = (13.dp.toPx() * sizeScale).coerceIn(10f, 38f)
+    // Soft contact glow halo around the exact active writing tip
+    val glowRadius = (11.5.dp.toPx() * sizeScale).coerceIn(9f, 34f)
     val glowColor = if (isDarkPad) Color(0xFF60A5FA) else Color(0xFF2563EB)
     drawCircle(
         brush = Brush.radialGradient(
             colors = listOf(
-                glowColor.copy(alpha = 0.32f),
-                glowColor.copy(alpha = 0.08f),
+                glowColor.copy(alpha = 0.28f * alpha),
+                glowColor.copy(alpha = 0.06f * alpha),
                 Color.Transparent
             ),
             center = tip,
@@ -106,16 +125,17 @@ private fun drawVirtualMediatorPen(
         radius = glowRadius,
         center = tip
     )
+    // Sharp ink-point indicator centered precisely where the ink line emerges
     drawCircle(
-        color = inkColor.copy(alpha = 0.90f),
-        radius = (2.6.dp.toPx() * sizeScale).coerceAtLeast(2.2f),
+        color = inkColor.copy(alpha = 0.94f * alpha),
+        radius = (2.1.dp.toPx() * sizeScale).coerceAtLeast(1.8f),
         center = tip
     )
 
     // Draw metallic blue digital pen body anchored so the exact nib point sits at (tipX, tipY)
     withTransform({
         translate(left = tip.x, top = tip.y)
-        rotate(degrees = state.tiltDegrees, pivot = Offset.Zero)
+        rotate(degrees = state.tiltDegrees.coerceIn(-55f, 55f), pivot = Offset.Zero)
     }) {
         val s = sizeScale * density
         val bodyHalfW = 4.9f * s
@@ -126,7 +146,7 @@ private fun drawVirtualMediatorPen(
 
         // Subtle drop shadow under pen body for natural depth over paper
         drawRoundRect(
-            color = Color.Black.copy(alpha = 0.14f),
+            color = Color.Black.copy(alpha = 0.14f * alpha),
             topLeft = Offset(-bodyHalfW + 2.5f * s, barrelEnd + 2.0f * s),
             size = Size(bodyHalfW * 2f, -barrelEnd + coneStart - 1.5f * s),
             cornerRadius = CornerRadius(bodyHalfW, bodyHalfW)
@@ -142,7 +162,11 @@ private fun drawVirtualMediatorPen(
         drawPath(
             path = conePath,
             brush = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF94A3B8), Color(0xFFE2E8F0), Color(0xFF475569)),
+                colors = listOf(
+                    Color(0xFF94A3B8).copy(alpha = alpha),
+                    Color(0xFFE2E8F0).copy(alpha = alpha),
+                    Color(0xFF475569).copy(alpha = alpha)
+                ),
                 startX = -bodyHalfW,
                 endX = bodyHalfW
             )
@@ -154,18 +178,18 @@ private fun drawVirtualMediatorPen(
             lineTo(1.45f * s, -4.5f * s)
             close()
         }
-        drawPath(path = leadPath, color = Color(0xFF0F172A))
+        drawPath(path = leadPath, color = Color(0xFF0F172A).copy(alpha = alpha))
 
         // Ergonomic dark slate grip band
         drawRoundRect(
-            color = Color(0xFF1E293B),
+            color = Color(0xFF1E293B).copy(alpha = alpha),
             topLeft = Offset(-bodyHalfW * 0.96f, gripEnd),
             size = Size(bodyHalfW * 1.92f, coneStart - gripEnd + 0.8f * s),
             cornerRadius = CornerRadius(1.5f * s, 1.5f * s)
         )
         // Thin silver ring separating grip and blue barrel
         drawRect(
-            color = Color(0xFFCBD5E1),
+            color = Color(0xFFCBD5E1).copy(alpha = alpha),
             topLeft = Offset(-bodyHalfW, gripEnd - 1.8f * s),
             size = Size(bodyHalfW * 2f, 2.0f * s)
         )
@@ -174,10 +198,10 @@ private fun drawVirtualMediatorPen(
         drawRoundRect(
             brush = Brush.horizontalGradient(
                 colors = listOf(
-                    Color(0xFF1E40AF),
-                    Color(0xFF2563EB),
-                    Color(0xFF60A5FA),
-                    Color(0xFF1D4ED8)
+                    Color(0xFF1E40AF).copy(alpha = alpha),
+                    Color(0xFF2563EB).copy(alpha = alpha),
+                    Color(0xFF60A5FA).copy(alpha = alpha),
+                    Color(0xFF1D4ED8).copy(alpha = alpha)
                 ),
                 startX = -bodyHalfW,
                 endX = bodyHalfW
@@ -189,7 +213,7 @@ private fun drawVirtualMediatorPen(
 
         // Subtle vertical specular highlight along the barrel
         drawLine(
-            color = Color.White.copy(alpha = 0.42f),
+            color = Color.White.copy(alpha = 0.42f * alpha),
             start = Offset(bodyHalfW * 0.32f, barrelEnd + 6f * s),
             end = Offset(bodyHalfW * 0.32f, gripEnd - 6f * s),
             strokeWidth = 1.2f * s,
@@ -199,7 +223,11 @@ private fun drawVirtualMediatorPen(
         // Rounded top cap
         drawRoundRect(
             brush = Brush.horizontalGradient(
-                colors = listOf(Color(0xFF0F2B78), Color(0xFF1D4ED8), Color(0xFF3B82F6)),
+                colors = listOf(
+                    Color(0xFF0F2B78).copy(alpha = alpha),
+                    Color(0xFF1D4ED8).copy(alpha = alpha),
+                    Color(0xFF3B82F6).copy(alpha = alpha)
+                ),
                 startX = -bodyHalfW,
                 endX = bodyHalfW
             ),
@@ -210,7 +238,7 @@ private fun drawVirtualMediatorPen(
 
         // Silver pocket clip along the side
         drawRoundRect(
-            color = Color(0xFFE2E8F0),
+            color = Color(0xFFE2E8F0).copy(alpha = alpha),
             topLeft = Offset(bodyHalfW * 0.65f, barrelEnd - 1.5f * s),
             size = Size(1.7f * s, 24f * s),
             cornerRadius = CornerRadius(1.0f * s, 1.0f * s)

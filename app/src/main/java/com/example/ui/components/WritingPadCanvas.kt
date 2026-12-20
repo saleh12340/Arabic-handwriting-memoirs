@@ -23,6 +23,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -108,16 +109,23 @@ fun WritingPadCanvas(
     val latestOnEnd by rememberUpdatedState(onStrokeEnd)
     val latestDensity by rememberUpdatedState(density)
 
+    LaunchedEffect(activeTool, virtualPenSettings.enabled, virtualPenSettings.showPenVisual) {
+        if (activeTool != DrawingTool.PEN || !virtualPenSettings.enabled || !virtualPenSettings.showPenVisual) {
+            penController.cancel()
+            penVisualState = penController.visualState
+        }
+    }
+
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 10.dp, vertical = 4.dp)
+            .padding(horizontal = 12.dp, vertical = 2.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(4.dp)
-                .padding(horizontal = 6.dp)
+                .padding(horizontal = 8.dp)
                 .clip(RoundedCornerShape(4.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
@@ -134,15 +142,19 @@ fun WritingPadCanvas(
             }
         }
 
-        Box(
+        Surface(
+            shape = RoundedCornerShape(18.dp),
+            color = padSurfaceColor,
+            shadowElevation = 3.dp,
+            tonalElevation = 1.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .padding(top = 4.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(padSurfaceColor)
-                .border(1.5.dp, borderColor, RoundedCornerShape(16.dp))
+                .border(1.5.dp, borderColor, RoundedCornerShape(18.dp))
+                .clip(RoundedCornerShape(18.dp))
                 .onSizeChanged(onPadSizeChanged)
         ) {
+            Box(modifier = Modifier.fillMaxSize()) {
             // 1. Background guide lines + stabilized ink strokes
             Canvas(
                 modifier = Modifier
@@ -328,7 +340,7 @@ fun WritingPadCanvas(
             // 3. Subtle guidance hint when pad is empty or erasing
             if (strokes.isEmpty() || activeTool == DrawingTool.ERASER) {
                 val hint = when {
-                    activeTool == DrawingTool.ERASER -> strings.eraserPadHint
+                    activeTool == DrawingTool.ERASER -> strings.editorDeleteModeHint
                     direction == WritingDirection.RTL -> strings.writingPadHintRtl
                     else -> strings.writingPadHintLtr
                 }
@@ -393,6 +405,7 @@ fun WritingPadCanvas(
                         )
                     }
                 }
+            }
             }
         }
     }

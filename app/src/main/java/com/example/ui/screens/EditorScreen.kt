@@ -8,8 +8,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -58,6 +60,7 @@ import androidx.compose.material.icons.rounded.FormatSize
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Keyboard
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.Palette
 import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Settings
@@ -139,6 +142,7 @@ import com.example.model.WordSizePreset
 import com.example.model.WritingDirection
 import com.example.ui.components.NotebookPaperCanvas
 import com.example.ui.components.WritingPadCanvas
+import com.example.ui.theme.ArabicStrings
 import com.example.ui.theme.LocalAppStrings
 import com.example.ui.viewmodel.EditorUiState
 import com.example.ui.viewmodel.EditorViewModel
@@ -179,11 +183,19 @@ fun EditorScreen(
     var showEditTitleDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
     var showClearPageDialog by remember { mutableStateOf(false) }
+    var showClearPadDialog by remember { mutableStateOf(false) }
+    var showColorsPanel by remember { mutableStateOf(false) }
     var showResizePageDialog by remember { mutableStateOf(false) }
     var lineNoteTargetIndex by remember { mutableStateOf<Int?>(null) }
     var latestLayout by remember { mutableStateOf<NotebookLayoutResult?>(null) }
     var restoredScroll by remember { mutableStateOf(false) }
     var pendingOneTapPrintAfterPermission by remember { mutableStateOf(false) }
+
+    LaunchedEffect(state.inputMode) {
+        if (state.inputMode == InputMode.KEYBOARD) {
+            showColorsPanel = false
+        }
+    }
 
     var rootOriginInWindow by remember { mutableStateOf(Offset.Zero) }
     var notebookPaneOrigin by remember { mutableStateOf(Offset.Zero) }
@@ -641,7 +653,7 @@ fun EditorScreen(
         }
     ) { innerPadding ->
         CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-            Box(
+            BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(innerPadding)
@@ -650,13 +662,17 @@ fun EditorScreen(
                         rootOriginInWindow = coords.positionInRoot()
                     }
             ) {
+                val availableHeight = maxHeight
+                val computedPadHeight = (availableHeight * settings.padHeightFraction.coerceIn(0.22f, 0.34f))
+                    .coerceIn(128.dp, 210.dp)
+                val isKeyboardMode = state.inputMode == InputMode.KEYBOARD
+                val hasActionableContent = if (isKeyboardMode) {
+                    state.keyboardDraft.isNotBlank()
+                } else {
+                    state.padStrokes.isNotEmpty()
+                }
+
                 Column(modifier = Modifier.fillMaxSize()) {
-                    val padWeight = settings.padHeightFraction.coerceIn(0.24f, 0.38f)
-                    val paperWeight = if (state.inputMode == InputMode.KEYBOARD) {
-                        1f
-                    } else {
-                        (1f - padWeight).coerceIn(0.62f, 0.76f)
-                    }
                     val totalPages = latestLayout?.totalPages ?: 1
                     val currentPage = estimateCurrentPageIndex().coerceIn(0, (totalPages - 1).coerceAtLeast(0))
 
@@ -915,11 +931,11 @@ fun EditorScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-                    // 2. MIDDLE UNOBSTRUCTED NOTEBOOK PAPER WORKSPACE (ZERO floating overlays over words!)
+                    // 3. MIDDLE UNOBSTRUCTED NOTEBOOK PAPER WORKSPACE (largest area, independent scroll!)
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .weight(paperWeight)
+                            .weight(1f)
                             .onGloballyPositioned { coords ->
                                 notebookPaneOrigin = coords.positionInRoot()
                                 notebookViewportHeightPx = coords.size.height.toFloat()
@@ -974,7 +990,7 @@ fun EditorScreen(
 
                     HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f))
 
-                    // 3. INDEPENDENT PAPER FOOTER STRIP (Space, New Line, New Page / Line Selection — NEVER obscures last line!)
+                    // 4. NOTEBOOK ACTIONS BAR directly ABOVE writing pad (سطر جديد • مسافة • صفحة جديدة)
                     Surface(
                         color = if (state.isSelectLinesMode) {
                             MaterialTheme.colorScheme.primaryContainer
@@ -1037,66 +1053,48 @@ fun EditorScreen(
                                 }
                             }
                         } else {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .horizontalScroll(rememberScrollState())
-                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            val isArabicUi = strings === ArabicStrings
+                            CompositionLocalProvider(
+                                LocalLayoutDirection provides if (isArabicUi) LayoutDirection.Rtl else LayoutDirection.Ltr
                             ) {
-                                QuickNotebookActionPill(
-                                    icon = Icons.Rounded.SpaceBar,
-                                    label = strings.editorExtraSpace,
-                                    onClick = { viewModel.insertExtraSpace() },
-                                    testTag = "extra_space_button"
-                                )
-                                QuickNotebookActionPill(
-                                    icon = Icons.AutoMirrored.Rounded.KeyboardReturn,
-                                    label = strings.editorNewLine,
-                                    onClick = { viewModel.insertNewLine() },
-                                    testTag = "new_line_button"
-                                )
-                                QuickNotebookActionPill(
-                                    icon = Icons.Rounded.Add,
-                                    label = strings.editorNewPage,
-                                    onClick = {
-                                        val newPage = viewModel.addNewPage(latestLayout?.totalLines ?: 1)
-                                        scrollToPage(newPage)
-                                    },
-                                    testTag = "quick_new_page_button"
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 12.dp, vertical = 4.dp)
+                                ) {
+                                    QuickNotebookActionPill(
+                                        icon = Icons.AutoMirrored.Rounded.KeyboardReturn,
+                                        label = strings.editorNewLine,
+                                        onClick = { viewModel.insertNewLine() },
+                                        testTag = "new_line_button",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    QuickNotebookActionPill(
+                                        icon = Icons.Rounded.SpaceBar,
+                                        label = strings.editorExtraSpace,
+                                        onClick = { viewModel.insertExtraSpace() },
+                                        testTag = "extra_space_button",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    QuickNotebookActionPill(
+                                        icon = Icons.Rounded.Add,
+                                        label = strings.editorNewPageShort,
+                                        onClick = {
+                                            val newPage = viewModel.addNewPage(latestLayout?.totalLines ?: 1)
+                                            scrollToPage(newPage)
+                                        },
+                                        testTag = "quick_new_page_button",
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
 
-                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-
-                    // 4. Compact Drawing Toolbar (fixed, independent from paper scroll)
-                    CompactDrawingToolbar(
-                        inputMode = state.inputMode,
-                        activeTool = state.activeTool,
-                        activeColor = state.activeInkColor,
-                        activeThickness = state.activeThickness,
-                        paperStyle = settings.paperStyle,
-                        hasPadStrokes = state.padStrokes.isNotEmpty(),
-                        hasKeyboardText = state.keyboardDraft.isNotBlank(),
-                        onSelectInputMode = { viewModel.setInputMode(it) },
-                        onSelectTool = { viewModel.selectTool(it) },
-                        onSelectColor = { viewModel.selectInkColor(it) },
-                        onSelectThickness = { viewModel.selectThickness(it) },
-                        onClearPad = {
-                            if (state.inputMode == InputMode.KEYBOARD) {
-                                viewModel.clearKeyboardDraft()
-                            } else {
-                                viewModel.clearPad()
-                            }
-                        },
-                        onLiftNow = { viewModel.triggerLiftNow() }
-                    )
-
-                    // 5. Magnified Writing Pad (default) OR Keyboard Typing Panel (secondary option)
-                    if (state.inputMode == InputMode.KEYBOARD) {
+                    // 5. RAISED MAGNIFIED WRITING PAD (default) OR KEYBOARD INPUT PANEL (secondary option)
+                    if (isKeyboardMode) {
                         KeyboardWritingPanel(
                             draft = state.keyboardDraft,
                             direction = state.direction,
@@ -1104,10 +1102,10 @@ fun EditorScreen(
                             onDraftChange = { viewModel.updateKeyboardDraft(it) },
                             onClear = { viewModel.clearKeyboardDraft() },
                             onCommit = { viewModel.commitKeyboardText() },
-                            onSwitchToHandwriting = { viewModel.setInputMode(InputMode.HANDWRITING) },
                             modifier = Modifier.fillMaxWidth()
                         )
                     } else {
+                        Spacer(modifier = Modifier.height(4.dp))
                         WritingPadCanvas(
                             strokes = state.padStrokes,
                             direction = state.direction,
@@ -1128,12 +1126,101 @@ fun EditorScreen(
                             },
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(padWeight)
+                                .height(computedPadHeight)
                                 .onGloballyPositioned { coords ->
                                     padOrigin = coords.positionInRoot()
                                 }
                         )
                     }
+
+                    // 6. DEDICATED «رفع الآن» BUTTON directly BELOW the writing pad
+                    Button(
+                        onClick = { viewModel.triggerLiftNow() },
+                        enabled = hasActionableContent,
+                        shape = RoundedCornerShape(14.dp),
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary,
+                            disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+                            disabledContentColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                            .height(48.dp)
+                            .testTag("lift_now_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.ArrowUpward,
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isKeyboardMode) strings.keyboardAddButton else strings.editorLiftNow,
+                            style = MaterialTheme.typography.titleSmall,
+                            maxLines = 1
+                        )
+                    }
+
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f))
+
+                    // 7. FIXED BOTTOM TOOLBAR: القلم • لوحة المفاتيح • الألوان • الحذف
+                    BottomEditorToolbar(
+                        inputMode = state.inputMode,
+                        activeTool = state.activeTool,
+                        activeColor = state.activeInkColor,
+                        activeThickness = state.activeThickness,
+                        paperStyle = settings.paperStyle,
+                        showColorsPanel = showColorsPanel,
+                        hasPadStrokes = state.padStrokes.isNotEmpty(),
+                        hasKeyboardText = state.keyboardDraft.isNotBlank(),
+                        onSelectPen = {
+                            showColorsPanel = false
+                            viewModel.selectTool(DrawingTool.PEN)
+                        },
+                        onToggleKeyboard = {
+                            showColorsPanel = false
+                            viewModel.setInputMode(
+                                if (isKeyboardMode) InputMode.HANDWRITING else InputMode.KEYBOARD
+                            )
+                        },
+                        onToggleColors = {
+                            if (isKeyboardMode) {
+                                viewModel.setInputMode(InputMode.HANDWRITING)
+                                viewModel.selectTool(DrawingTool.PEN)
+                                showColorsPanel = true
+                            } else {
+                                showColorsPanel = !showColorsPanel
+                            }
+                        },
+                        onSelectDelete = {
+                            showColorsPanel = false
+                            if (isKeyboardMode) {
+                                if (state.keyboardDraft.isNotBlank()) {
+                                    viewModel.clearKeyboardDraft()
+                                }
+                            } else if (state.activeTool == DrawingTool.ERASER) {
+                                viewModel.selectTool(DrawingTool.PEN)
+                            } else {
+                                viewModel.selectTool(DrawingTool.ERASER)
+                            }
+                        },
+                        onRequestClearAll = {
+                            if (isKeyboardMode) {
+                                viewModel.clearKeyboardDraft()
+                            } else if (state.padStrokes.isNotEmpty()) {
+                                showClearPadDialog = true
+                            }
+                        },
+                        onSelectColor = { ink ->
+                            viewModel.selectInkColor(ink)
+                        },
+                        onSelectThickness = { thickness ->
+                            viewModel.selectThickness(thickness)
+                        }
+                    )
                 }
 
                 // Flying Word-Lifter Overlay
@@ -1197,6 +1284,34 @@ fun EditorScreen(
             },
             dismissButton = {
                 TextButton(onClick = { showEditTitleDialog = false }) {
+                    Text(strings.cancel)
+                }
+            }
+        )
+    }
+
+    if (showClearPadDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearPadDialog = false },
+            title = { Text(strings.editorClearPadConfirmTitle) },
+            text = { Text(strings.editorClearPadConfirmBody) },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearPadDialog = false
+                        viewModel.clearPad()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.error,
+                        contentColor = MaterialTheme.colorScheme.onError
+                    ),
+                    modifier = Modifier.testTag("confirm_clear_pad_button")
+                ) {
+                    Text(strings.editorClearPad)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearPadDialog = false }) {
                     Text(strings.cancel)
                 }
             }
@@ -1350,22 +1465,27 @@ private fun QuickNotebookActionPill(
     icon: androidx.compose.ui.graphics.vector.ImageVector,
     label: String,
     onClick: () -> Unit,
-    testTag: String
+    testTag: String,
+    modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(12.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.90f),
-        shadowElevation = 2.dp,
+        color = MaterialTheme.colorScheme.surface,
+        shadowElevation = 1.dp,
         tonalElevation = 1.dp,
-        modifier = Modifier
-            .minimumInteractiveComponentSize()
+        modifier = modifier
+            .height(48.dp)
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
             .clip(RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
             .testTag(testTag)
     ) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp)
+            horizontalArrangement = Arrangement.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 6.dp)
         ) {
             Icon(
                 imageVector = icon,
@@ -1376,267 +1496,316 @@ private fun QuickNotebookActionPill(
             Spacer(modifier = Modifier.width(4.dp))
             Text(
                 text = label,
-                style = MaterialTheme.typography.labelSmall,
+                style = MaterialTheme.typography.labelMedium,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
-                softWrap = false
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 @Composable
-private fun CompactDrawingToolbar(
+private fun BottomEditorToolbar(
     inputMode: InputMode,
     activeTool: DrawingTool,
     activeColor: InkColor,
     activeThickness: StrokeThickness,
     paperStyle: PaperStyle,
+    showColorsPanel: Boolean,
     hasPadStrokes: Boolean,
     hasKeyboardText: Boolean,
-    onSelectInputMode: (InputMode) -> Unit,
-    onSelectTool: (DrawingTool) -> Unit,
+    onSelectPen: () -> Unit,
+    onToggleKeyboard: () -> Unit,
+    onToggleColors: () -> Unit,
+    onSelectDelete: () -> Unit,
+    onRequestClearAll: () -> Unit,
     onSelectColor: (InkColor) -> Unit,
-    onSelectThickness: (StrokeThickness) -> Unit,
-    onClearPad: () -> Unit,
-    onLiftNow: () -> Unit
+    onSelectThickness: (StrokeThickness) -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isArabicUi = strings === ArabicStrings
     val isKeyboardMode = inputMode == InputMode.KEYBOARD
-    val hasActionableContent = if (isKeyboardMode) hasKeyboardText else hasPadStrokes
+    val isPenSelected = !isKeyboardMode && activeTool == DrawingTool.PEN && !showColorsPanel
+    val isDeleteSelected = !isKeyboardMode && activeTool == DrawingTool.ERASER
+    val hasContentToClear = if (isKeyboardMode) hasKeyboardText else hasPadStrokes
+
     Surface(
         color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
-        modifier = Modifier.fillMaxWidth()
+        tonalElevation = 3.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("bottom_editor_toolbar")
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp, vertical = 2.dp)
-        ) {
-            val isWide = maxWidth >= 560.dp
-
-            val toolControls: @Composable () -> Unit = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    // Pen / Eraser / Keyboard toggle (48.dp touch targets!)
-                    IconButton(
-                        onClick = { onSelectTool(DrawingTool.PEN) },
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Compact expandable ink color & thickness strip (positioned inside bottom bar — NEVER covers writing pad!)
+            AnimatedVisibility(
+                visible = showColorsPanel && !isKeyboardMode,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("colors_picker_strip")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceEvenly,
                         modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (!isKeyboardMode && activeTool == DrawingTool.PEN) {
-                                    MaterialTheme.colorScheme.primaryContainer
-                                } else Color.Transparent
-                            )
-                            .testTag("tool_pen_button")
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Edit,
-                            contentDescription = strings.editorPenTool,
-                            tint = if (!isKeyboardMode && activeTool == DrawingTool.PEN) {
-                                MaterialTheme.colorScheme.primary
-                            } else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = { onSelectTool(DrawingTool.ERASER) },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (!isKeyboardMode && activeTool == DrawingTool.ERASER) {
-                                    MaterialTheme.colorScheme.errorContainer
-                                } else Color.Transparent
-                            )
-                            .testTag("tool_eraser_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.AutoFixNormal,
-                            contentDescription = strings.editorEraserTool,
-                            tint = if (!isKeyboardMode && activeTool == DrawingTool.ERASER) {
-                                MaterialTheme.colorScheme.error
-                            } else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    IconButton(
-                        onClick = {
-                            onSelectInputMode(
-                                if (isKeyboardMode) InputMode.HANDWRITING else InputMode.KEYBOARD
-                            )
-                        },
-                        modifier = Modifier
-                            .clip(CircleShape)
-                            .background(
-                                if (isKeyboardMode) {
-                                    MaterialTheme.colorScheme.secondaryContainer
-                                } else Color.Transparent
-                            )
-                            .testTag("tool_keyboard_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Keyboard,
-                            contentDescription = strings.editorKeyboardMode,
-                            tint = if (isKeyboardMode) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-
-                    // 4 compact ink colors
-                    InkColor.entries.forEach { ink ->
-                        val isSelected = ink == activeColor && (isKeyboardMode || activeTool == DrawingTool.PEN)
-                        val swatchColor = ink.colorForPaper(paperStyle)
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable { onSelectColor(ink) }
-                                .testTag("color_swatch_${ink.name}")
-                        ) {
+                        InkColor.entries.forEach { ink ->
+                            val isSelected = ink == activeColor
+                            val swatchColor = ink.colorForPaper(paperStyle)
                             Box(
                                 contentAlignment = Alignment.Center,
                                 modifier = Modifier
-                                    .size(if (isSelected) 24.dp else 18.dp)
+                                    .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(swatchColor)
-                                    .border(
-                                        width = if (isSelected) 2.dp else 1.dp,
-                                        color = if (isSelected) {
-                                            MaterialTheme.colorScheme.secondary
-                                        } else MaterialTheme.colorScheme.outline,
-                                        shape = CircleShape
-                                    )
+                                    .clickable { onSelectColor(ink) }
+                                    .testTag("color_swatch_${ink.name}")
                             ) {
-                                if (isSelected) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Check,
-                                        contentDescription = ink.displayName,
-                                        tint = if (paperStyle == PaperStyle.DARK_PAPER && ink == InkColor.BLACK) {
-                                            Color(0xFF171C26)
-                                        } else Color.White,
-                                        modifier = Modifier.size(12.dp)
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(if (isSelected) 28.dp else 22.dp)
+                                        .clip(CircleShape)
+                                        .background(swatchColor)
+                                        .border(
+                                            width = if (isSelected) 2.dp else 1.dp,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.secondary
+                                            } else MaterialTheme.colorScheme.outline,
+                                            shape = CircleShape
+                                        )
+                                ) {
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Check,
+                                            contentDescription = ink.displayName,
+                                            tint = if (paperStyle == PaperStyle.DARK_PAPER && ink == InkColor.BLACK) {
+                                                Color(0xFF171C26)
+                                            } else Color.White,
+                                            modifier = Modifier.size(14.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .width(1.dp)
+                                .height(24.dp)
+                                .background(MaterialTheme.colorScheme.outlineVariant)
+                        )
+
+                        StrokeThickness.entries.forEach { thickness ->
+                            val isSelected = thickness == activeThickness
+                            val dotSize = when (thickness) {
+                                StrokeThickness.THIN -> 6.dp
+                                StrokeThickness.MEDIUM -> 10.dp
+                                StrokeThickness.THICK -> 14.dp
+                            }
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable { onSelectThickness(thickness) }
+                                    .testTag("thickness_${thickness.name}")
+                            ) {
+                                Box(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(
+                                            if (isSelected) MaterialTheme.colorScheme.primaryContainer
+                                            else Color.Transparent
+                                        )
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(dotSize)
+                                            .clip(CircleShape)
+                                            .background(
+                                                if (isSelected) MaterialTheme.colorScheme.primary
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
                                     )
                                 }
                             }
                         }
                     }
-
-                    // 3 compact thickness dots
-                    StrokeThickness.entries.forEach { thickness ->
-                        val isSelected = thickness == activeThickness
-                        val dotSize = when (thickness) {
-                            StrokeThickness.THIN -> 5.dp
-                            StrokeThickness.MEDIUM -> 9.dp
-                            StrokeThickness.THICK -> 13.dp
-                        }
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .clickable { onSelectThickness(thickness) }
-                                .testTag("thickness_${thickness.name}")
-                        ) {
-                            Box(
-                                contentAlignment = Alignment.Center,
-                                modifier = Modifier
-                                    .size(26.dp)
-                                    .clip(CircleShape)
-                                    .background(
-                                        if (isSelected) MaterialTheme.colorScheme.primaryContainer
-                                        else Color.Transparent
-                                    )
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(dotSize)
-                                        .clip(CircleShape)
-                                        .background(
-                                            if (isSelected) MaterialTheme.colorScheme.primary
-                                            else MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                )
-                            }
-                        }
-                    }
                 }
             }
 
-            val liftActions: @Composable () -> Unit = {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp)
-                ) {
-                    IconButton(
-                        onClick = onClearPad,
-                        enabled = hasActionableContent,
-                        modifier = Modifier.testTag("clear_pad_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.Backspace,
-                            contentDescription = if (isKeyboardMode) strings.keyboardClearButton else strings.editorClearPad,
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    Button(
-                        onClick = onLiftNow,
-                        enabled = hasActionableContent,
-                        shape = RoundedCornerShape(12.dp),
-                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                        colors = ButtonDefaults.buttonColors(
-                            containerColor = MaterialTheme.colorScheme.primary,
-                            contentColor = MaterialTheme.colorScheme.onPrimary
-                        ),
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("lift_now_button")
-                    ) {
-                        Icon(Icons.Rounded.ArrowUpward, null, Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(3.dp))
-                        Text(
-                            text = if (isKeyboardMode) strings.keyboardAddButton else strings.editorLiftNow,
-                            style = MaterialTheme.typography.labelMedium,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-
-            if (isWide) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    toolControls()
-                    liftActions()
-                }
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+            // Accidental-delete-safe quick clear row when Eraser mode is active with strokes present
+            AnimatedVisibility(
+                visible = isDeleteSelected && hasContentToClear,
+                enter = expandVertically() + fadeIn(),
+                exit = shrinkVertically() + fadeOut()
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.55f),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                         modifier = Modifier
-                            .weight(1f)
-                            .horizontalScroll(rememberScrollState())
+                            .fillMaxWidth()
+                            .padding(horizontal = 12.dp, vertical = 2.dp)
                     ) {
-                        toolControls()
+                        Text(
+                            text = strings.eraserPadHint,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onErrorContainer,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        TextButton(
+                            onClick = onRequestClearAll,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("clear_pad_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.Backspace,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = strings.editorClearPad,
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                        }
                     }
-                    Box(
-                        modifier = Modifier
-                            .padding(horizontal = 2.dp)
-                            .width(1.dp)
-                            .height(26.dp)
-                            .background(MaterialTheme.colorScheme.outlineVariant)
+                }
+            }
+
+            // Exact 4-item fixed bottom bar: القلم • لوحة المفاتيح • الألوان • الحذف
+            CompositionLocalProvider(
+                LocalLayoutDirection provides if (isArabicUi) LayoutDirection.Rtl else LayoutDirection.Ltr
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 6.dp, vertical = 4.dp)
+                ) {
+                    BottomToolTab(
+                        icon = Icons.Rounded.Edit,
+                        label = strings.editorPenTool,
+                        selected = isPenSelected,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        onClick = onSelectPen,
+                        testTag = "tool_pen_button",
+                        modifier = Modifier.weight(1f)
                     )
-                    liftActions()
+                    BottomToolTab(
+                        icon = Icons.Rounded.Keyboard,
+                        label = strings.editorKeyboardMode,
+                        selected = isKeyboardMode,
+                        accentColor = MaterialTheme.colorScheme.primary,
+                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                        onClick = onToggleKeyboard,
+                        testTag = "tool_keyboard_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    BottomToolTab(
+                        icon = Icons.Rounded.Palette,
+                        label = strings.editorColorsTool,
+                        selected = showColorsPanel && !isKeyboardMode,
+                        accentColor = activeColor.colorForPaper(paperStyle),
+                        selectedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                        showColorDot = true,
+                        dotColor = activeColor.colorForPaper(paperStyle),
+                        onClick = onToggleColors,
+                        testTag = "tool_colors_button",
+                        modifier = Modifier.weight(1f)
+                    )
+                    BottomToolTab(
+                        icon = Icons.Rounded.AutoFixNormal,
+                        label = strings.editorDeleteTool,
+                        selected = isDeleteSelected,
+                        accentColor = MaterialTheme.colorScheme.error,
+                        selectedContainerColor = MaterialTheme.colorScheme.errorContainer,
+                        onClick = onSelectDelete,
+                        testTag = "tool_eraser_button",
+                        modifier = Modifier.weight(1f)
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun BottomToolTab(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    label: String,
+    selected: Boolean,
+    accentColor: Color,
+    selectedContainerColor: Color,
+    onClick: () -> Unit,
+    testTag: String,
+    modifier: Modifier = Modifier,
+    showColorDot: Boolean = false,
+    dotColor: Color = Color.Black
+) {
+    val contentColor = if (selected) accentColor else MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+        modifier = modifier
+            .height(52.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(if (selected) selectedContainerColor else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = contentColor,
+                modifier = Modifier.size(20.dp)
+            )
+            if (showColorDot) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .size(8.dp)
+                        .clip(CircleShape)
+                        .background(dotColor)
+                        .border(1.dp, MaterialTheme.colorScheme.surface, CircleShape)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = contentColor,
+            maxLines = 1,
+            softWrap = false,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }
 
@@ -1648,7 +1817,6 @@ private fun KeyboardWritingPanel(
     onDraftChange: (String) -> Unit,
     onClear: () -> Unit,
     onCommit: () -> Unit,
-    onSwitchToHandwriting: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
@@ -1670,31 +1838,18 @@ private fun KeyboardWritingPanel(
         tonalElevation = 2.dp,
         modifier = modifier
             .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 4.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(16.dp))
             .testTag("keyboard_writing_panel")
     ) {
         CompositionLocalProvider(LocalLayoutDirection provides layoutDir) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 8.dp, vertical = 6.dp)
             ) {
-                IconButton(
-                    onClick = onSwitchToHandwriting,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-                        .testTag("switch_to_handwriting_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Edit,
-                        contentDescription = strings.editorHandwritingMode,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-
                 OutlinedTextField(
                     value = draft,
                     onValueChange = onDraftChange,
@@ -1736,22 +1891,6 @@ private fun KeyboardWritingPanel(
                         .focusRequester(focusRequester)
                         .testTag("keyboard_note_input")
                 )
-
-                Button(
-                    onClick = onCommit,
-                    enabled = draft.isNotBlank(),
-                    shape = RoundedCornerShape(12.dp),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("keyboard_add_button")
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.ArrowUpward,
-                        contentDescription = strings.keyboardAddButton,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
             }
         }
     }

@@ -161,4 +161,72 @@ class VirtualPenEngineTest {
         assertEquals(0.30f, clamped.responsiveness, 0.001f)
         assertEquals(1.00f, clamped.touchSensitivity, 0.001f)
     }
+
+    @Test
+    fun `nib visual tip locks accurately to emerging ink point during fast and slow strokes`() {
+        val controller = VirtualPenController()
+        val settings = VirtualPenSettings(
+            enabled = true,
+            showPenVisual = true,
+            offsetXdp = 0f,
+            offsetYdp = 24f,
+            stabilizationLevel = StabilizationLevel.BALANCED,
+            responsiveness = 0.85f
+        )
+        val density = 2f
+        val padW = 900f
+        val padH = 420f
+        var t = 0L
+
+        val start = controller.onTouchDown(800f, 240f, t, padW, padH, settings, WritingDirection.RTL, density)
+        assertNotNull(start)
+        assertEquals(start!!.x, controller.visualState.tipX, 0.001f)
+        assertEquals(start.y, controller.visualState.tipY, 0.001f)
+
+        // Rapid RTL sweep — visual tip must stay locked to actual ink point with zero lead drift
+        for (i in 1..20) {
+            t += 12L
+            val pt = controller.onTouchMove(
+                rawX = 800f - i * 32f,
+                rawY = 240f + if (i % 3 == 0) 14f else -8f,
+                timestampMs = t,
+                padWidthPx = padW,
+                padHeightPx = padH,
+                settings = settings,
+                direction = WritingDirection.RTL,
+                density = density
+            )
+            assertNotNull(pt)
+            assertEquals("tipX drifted from ink point on step $i", pt!!.x, controller.visualState.tipX, 0.001f)
+            assertEquals("tipY drifted from ink point on step $i", pt.y, controller.visualState.tipY, 0.001f)
+            assertTrue("tilt must remain finite", controller.visualState.tiltDegrees.isFinite())
+            assertTrue("tilt must stay in safe bounds", controller.visualState.tiltDegrees in -52f..52f)
+        }
+
+        val finalized = controller.onTouchUp(160f, 240f, t + 12L, padW, padH, settings, WritingDirection.RTL, density)
+        assertFalse(controller.visualState.isActive)
+        assertEquals(0f, controller.visualState.velocityPxPerMs, 0.001f)
+        assertEquals(finalized.last().x, controller.visualState.tipX, 0.001f)
+        assertEquals(finalized.last().y, controller.visualState.tipY, 0.001f)
+    }
+
+    @Test
+    fun `edge aware tilt keeps pen barrel inside pad bounds near left and right edges`() {
+        val controller = VirtualPenController()
+        val settings = VirtualPenSettings(enabled = true, offsetYdp = 16f)
+
+        // RTL near far-left edge should tilt positively toward pad interior
+        controller.onTouchDown(8f, 200f, 0L, 600f, 300f, settings, WritingDirection.RTL, 2f)
+        assertTrue(
+            "Expected RTL pen near left edge to steer inward (>0), got ${controller.visualState.tiltDegrees}",
+            controller.visualState.tiltDegrees > 0f
+        )
+
+        // LTR near far-right edge should tilt negatively toward pad interior
+        controller.onTouchDown(592f, 200f, 20L, 600f, 300f, settings, WritingDirection.LTR, 2f)
+        assertTrue(
+            "Expected LTR pen near right edge to steer inward (<0), got ${controller.visualState.tiltDegrees}",
+            controller.visualState.tiltDegrees < 0f
+        )
+    }
 }

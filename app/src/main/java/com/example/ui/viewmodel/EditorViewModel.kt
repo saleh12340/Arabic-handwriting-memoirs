@@ -31,6 +31,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.hypot
 
 data class LiftWordEvent(
@@ -88,6 +89,7 @@ class EditorViewModel(
     private var countdownJob: Job? = null
     private var draftSaveJob: Job? = null
     private var isTouchingPad = false
+    private val isLifting = AtomicBoolean(false)
     private var padHeightPx: Float = 0f
     private var latestScrollY: Int = 0
     private var latestNewWordScale: Float = 0.68f
@@ -198,53 +200,58 @@ class EditorViewModel(
     }
 
     fun commitKeyboardText() {
-        val currentState = _uiState.value
-        val raw = currentState.keyboardDraft
-        if (raw.isBlank()) return
+        if (!isLifting.compareAndSet(false, true)) return
+        try {
+            val currentState = _uiState.value
+            val raw = currentState.keyboardDraft
+            if (raw.isBlank()) return
 
-        val newTokens = TypedTextRenderer.tokenizeTypedInput(
-            rawText = raw,
-            colorName = currentState.activeInkColor.name,
-            thicknessName = currentState.activeThickness.name,
-            scaleFactor = latestNewWordScale
-        )
-        if (newTokens.isEmpty()) return
+            val newTokens = TypedTextRenderer.tokenizeTypedInput(
+                rawText = raw,
+                colorName = currentState.activeInkColor.name,
+                thicknessName = currentState.activeThickness.name,
+                scaleFactor = latestNewWordScale
+            )
+            if (newTokens.isEmpty()) return
 
-        val insertIdx = currentState.editingInsertIndex
-        val keepTargetLine = currentState.activeTargetLineIndex
-        pushUndoSnapshot(currentState)
+            val insertIdx = currentState.editingInsertIndex
+            val keepTargetLine = currentState.activeTargetLineIndex
+            pushUndoSnapshot(currentState)
 
-        val updatedTokens = currentState.tokens.toMutableList()
-        val hasLineBreak = newTokens.any { it.type == WordTokenType.LINE_BREAK }
-        val nextInsertIdx: Int?
-        val nextTargetLine: Int?
-        if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
-            updatedTokens.addAll(insertIdx, newTokens)
-            if (keepTargetLine != null && !hasLineBreak) {
-                nextInsertIdx = insertIdx + newTokens.size
-                nextTargetLine = keepTargetLine
+            val updatedTokens = currentState.tokens.toMutableList()
+            val hasLineBreak = newTokens.any { it.type == WordTokenType.LINE_BREAK }
+            val nextInsertIdx: Int?
+            val nextTargetLine: Int?
+            if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
+                updatedTokens.addAll(insertIdx, newTokens)
+                if (keepTargetLine != null && !hasLineBreak) {
+                    nextInsertIdx = insertIdx + newTokens.size
+                    nextTargetLine = keepTargetLine
+                } else {
+                    nextInsertIdx = null
+                    nextTargetLine = null
+                }
             } else {
+                updatedTokens.addAll(newTokens)
                 nextInsertIdx = null
                 nextTargetLine = null
             }
-        } else {
-            updatedTokens.addAll(newTokens)
-            nextInsertIdx = null
-            nextTargetLine = null
-        }
 
-        _uiState.update {
-            it.copy(
-                tokens = updatedTokens,
-                keyboardDraft = "",
-                editingInsertIndex = nextInsertIdx,
-                activeTargetLineIndex = nextTargetLine,
-                selectedTokenId = null,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty()
-            )
+            _uiState.update {
+                it.copy(
+                    tokens = updatedTokens,
+                    keyboardDraft = "",
+                    editingInsertIndex = nextInsertIdx,
+                    activeTargetLineIndex = nextTargetLine,
+                    selectedTokenId = null,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty()
+                )
+            }
+            persistNow()
+        } finally {
+            isLifting.set(false)
         }
-        persistNow()
     }
 
     fun selectInkColor(color: InkColor) {
@@ -520,7 +527,7 @@ class EditorViewModel(
             if (prev != null) {
                 val dx = point.x - prev.x
                 val dy = point.y - prev.y
-                if (dx * dx + dy * dy < 2.25f) return@update state
+                if (dx * dx + dy * dy < 1.5f) return@update state
             }
             val updatedLast = last.copy(points = last.points + point)
             state.copy(padStrokes = strokes.dropLast(1) + updatedLast)
@@ -628,67 +635,75 @@ class EditorViewModel(
             commitKeyboardText()
             return
         }
-        cancelCountdown()
-        val currentState = _uiState.value
-        val strokesToLift = currentState.padStrokes
-        if (strokesToLift.isEmpty()) return
+        // Prevent duplicate word lifts on rapid double-taps or timer/manual race
+        if (!isLifting.compareAndSet(false, true)) return
+        try {
+            cancelCountdown()
+            val currentState = _uiState.value
+            val strokesToLift = currentState.padStrokes
+            if (strokesToLift.isEmpty()) return
 
-        val baselineY = if (padHeightPx > 0f) padHeightPx * WordLifterEngine.PAD_BASELINE_RATIO else null
-        // Stamp latestNewWordScale ONLY on the new word — old words remain completely untouched!
-        val normalized = WordLifterEngine.normalizeWord(
-            strokes = strokesToLift,
-            padBaselineY = baselineY,
-            tokenScale = latestNewWordScale
-        ) ?: return
-        val insertIdx = currentState.editingInsertIndex
-        val keepTargetLine = currentState.activeTargetLineIndex
+            val baselineY = if (padHeightPx > 0f) padHeightPx * WordLifterEngine.PAD_BASELINE_RATIO else null
+            // Stamp latestNewWordScale ONLY on the new word — old words remain completely untouched!
+            val normalized = WordLifterEngine.normalizeWord(
+                strokes = strokesToLift,
+                padBaselineY = baselineY,
+                tokenScale = latestNewWordScale
+            ) ?: return
 
-        pushUndoSnapshot(currentState)
-        val updatedTokens = currentState.tokens.toMutableList()
-        val actualInsertIdx: Int?
-        val nextInsertIdx: Int?
-        val nextTargetLine: Int?
-        if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
-            updatedTokens.add(insertIdx, normalized.token)
-            actualInsertIdx = insertIdx
-            // Stay inside the freed/selected line so the user can keep writing multi-word entries!
-            if (keepTargetLine != null) {
-                nextInsertIdx = insertIdx + 1
-                nextTargetLine = keepTargetLine
+            val insertIdx = currentState.editingInsertIndex
+            val keepTargetLine = currentState.activeTargetLineIndex
+
+            pushUndoSnapshot(currentState)
+            val updatedTokens = currentState.tokens.toMutableList()
+            val actualInsertIdx: Int?
+            val nextInsertIdx: Int?
+            val nextTargetLine: Int?
+            if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
+                updatedTokens.add(insertIdx, normalized.token)
+                actualInsertIdx = insertIdx
+                // Stay inside the freed/selected line so the user can keep writing multi-word entries!
+                if (keepTargetLine != null) {
+                    nextInsertIdx = insertIdx + 1
+                    nextTargetLine = keepTargetLine
+                } else {
+                    nextInsertIdx = null
+                    nextTargetLine = null
+                }
             } else {
+                updatedTokens.add(normalized.token)
+                actualInsertIdx = null
                 nextInsertIdx = null
                 nextTargetLine = null
             }
-        } else {
-            updatedTokens.add(normalized.token)
-            actualInsertIdx = null
-            nextInsertIdx = null
-            nextTargetLine = null
-        }
 
-        _uiState.update {
-            it.copy(
-                tokens = updatedTokens,
-                padStrokes = emptyList(),
-                editingInsertIndex = nextInsertIdx,
-                activeTargetLineIndex = nextTargetLine,
-                liftProgress = 0f,
-                isCountingDown = false,
-                selectedTokenId = null,
-                activeTool = DrawingTool.PEN,
-                canUndo = undoStack.isNotEmpty(),
-                canRedo = redoStack.isNotEmpty()
-            )
-        }
+            // Clear pad strokes ONLY after normalization succeeded and updatedTokens is ready
+            _uiState.update {
+                it.copy(
+                    tokens = updatedTokens,
+                    padStrokes = emptyList(),
+                    editingInsertIndex = nextInsertIdx,
+                    activeTargetLineIndex = nextTargetLine,
+                    liftProgress = 0f,
+                    isCountingDown = false,
+                    selectedTokenId = null,
+                    activeTool = DrawingTool.PEN,
+                    canUndo = undoStack.isNotEmpty(),
+                    canRedo = redoStack.isNotEmpty()
+                )
+            }
 
-        _liftEvents.tryEmit(
-            LiftWordEvent(
-                token = normalized.token,
-                sourcePadRect = normalized.sourceBounds,
-                insertIndex = actualInsertIdx
+            _liftEvents.tryEmit(
+                LiftWordEvent(
+                    token = normalized.token,
+                    sourcePadRect = normalized.sourceBounds,
+                    insertIndex = actualInsertIdx
+                )
             )
-        )
-        persistNow()
+            persistNow()
+        } finally {
+            isLifting.set(false)
+        }
     }
 
     fun insertNewLine() {

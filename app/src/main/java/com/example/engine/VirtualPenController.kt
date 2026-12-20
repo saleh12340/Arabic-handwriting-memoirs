@@ -31,13 +31,15 @@ class VirtualPenController(
 ) {
 
     private val activeRawStabilizedPoints = ArrayList<VecPoint>(128)
-    private var currentTiltDegrees: Float = 38f
+    private var currentTiltDegrees: Float = -36f
+    private var lastSmoothedX: Float = 0f
+    private var lastSmoothedY: Float = 0f
 
     var visualState: VirtualPenVisualState = VirtualPenVisualState()
         private set
 
     private fun baseTiltForDirection(direction: WritingDirection): Float =
-        // Slight angle away from written ink so the pen body never covers Arabic (RTL) or English (LTR) text
+        // Angle the pen body naturally away from written ink so Arabic (RTL) or English (LTR) letters & dots stay unobstructed
         if (direction == WritingDirection.RTL) -36f else 36f
 
     private fun resolveOffsetsPx(
@@ -47,7 +49,6 @@ class VirtualPenController(
     ): Pair<Float, Float> {
         if (!settings.enabled) return 0f to 0f
         val d = density.coerceAtLeast(1f)
-        // Subtle lateral default keeps the nib unobstructed for right-handed RTL writers when offsetX == 0
         val effectiveX = if (settings.offsetXdp == 0f && direction == WritingDirection.RTL) {
             0f
         } else {
@@ -55,6 +56,27 @@ class VirtualPenController(
         }
         val effectiveY = settings.offsetYdp * d
         return effectiveX to effectiveY
+    }
+
+    private fun computeEdgeAwareTilt(
+        rawTilt: Float,
+        tipX: Float,
+        padWidthPx: Float
+    ): Float {
+        if (padWidthPx <= 0f) return rawTilt
+        val normalizedX = (tipX / padWidthPx).coerceIn(0f, 1f)
+        // Gently steer the barrel toward the center when writing very close to left/right pad margins
+        return when {
+            normalizedX < 0.14f && rawTilt < 0f -> {
+                val blend = ((0.14f - normalizedX) / 0.14f).coerceIn(0f, 1f)
+                rawTilt * (1f - blend) + 28f * blend
+            }
+            normalizedX > 0.86f && rawTilt > 0f -> {
+                val blend = ((normalizedX - 0.86f) / 0.14f).coerceIn(0f, 1f)
+                rawTilt * (1f - blend) + (-28f) * blend
+            }
+            else -> rawTilt
+        }.coerceIn(-52f, 52f)
     }
 
     fun onTouchDown(
@@ -69,7 +91,6 @@ class VirtualPenController(
     ): VecPoint? {
         activeRawStabilizedPoints.clear()
         smoothingEngine.reset()
-        currentTiltDegrees = baseTiltForDirection(direction)
 
         val (offX, offY) = resolveOffsetsPx(settings, direction, density)
         val sample = inputProcessor.onDown(rawX, rawY, timestampMs, offX, offY, padWidthPx, padHeightPx)
@@ -77,6 +98,13 @@ class VirtualPenController(
 
         val startPoint = smoothingEngine.startStroke(sample)
         activeRawStabilizedPoints.add(startPoint)
+        lastSmoothedX = startPoint.x
+        lastSmoothedY = startPoint.y
+        currentTiltDegrees = computeEdgeAwareTilt(
+            rawTilt = baseTiltForDirection(direction),
+            tipX = startPoint.x,
+            padWidthPx = padWidthPx
+        )
 
         visualState = VirtualPenVisualState(
             isActive = true,
@@ -114,28 +142,48 @@ class VirtualPenController(
         ) ?: return null
 
         val smoothedPoint = smoothingEngine.addSample(sample, settings)
-        activeRawStabilizedPoints.add(smoothedPoint)
+        val clampedTipX = smoothedPoint.x.coerceIn(0f, padWidthPx.coerceAtLeast(1f))
+        val clampedTipY = smoothedPoint.y.coerceIn(0f, padHeightPx.coerceAtLeast(1f))
+        val dx = clampedTipX - lastSmoothedX
+        val dy = clampedTipY - lastSmoothedY
+        lastSmoothedX = clampedTipX
+        lastSmoothedY = clampedTipY
 
-        val predictedTip = smoothingEngine.predictVisualTip(settings, padWidthPx, padHeightPx)
+        val anchoredPoint = VecPoint(clampedTipX, clampedTipY)
+        activeRawStabilizedPoints.add(anchoredPoint)
+
+        // Direction- & speed-aware tilt leaning gently away from the active stroke path
         val baseTilt = baseTiltForDirection(direction)
-        val speedLean = (sample.velocityPxPerMs * 3.5f).coerceIn(0f, 8f)
-        val targetTilt = if (direction == WritingDirection.RTL) {
-            baseTilt - speedLean
+        val safeVelocity = if (sample.velocityPxPerMs.isFinite()) sample.velocityPxPerMs else 0f
+        val speedLean = (safeVelocity * 3.0f).coerceIn(0f, 7f)
+        val directionalHint = (dx * 0.18f).coerceIn(-6f, 6f)
+        val verticalHint = (dy * 0.08f).coerceIn(-3f, 3f)
+        val targetTilt = computeEdgeAwareTilt(
+            rawTilt = if (direction == WritingDirection.RTL) {
+                baseTilt - speedLean + directionalHint - verticalHint
+            } else {
+                baseTilt + speedLean + directionalHint + verticalHint
+            },
+            tipX = clampedTipX,
+            padWidthPx = padWidthPx
+        )
+        currentTiltDegrees = if (currentTiltDegrees.isFinite()) {
+            (currentTiltDegrees * 0.80f + targetTilt * 0.20f).coerceIn(-52f, 52f)
         } else {
-            baseTilt + speedLean
+            targetTilt
         }
-        currentTiltDegrees = currentTiltDegrees * 0.78f + targetTilt * 0.22f
 
+        // Exact nib-to-ink lock: tipX/tipY ALWAYS match the exact stabilized ink point (zero drift)
         visualState = VirtualPenVisualState(
             isActive = true,
             fingerX = sample.fingerX,
             fingerY = sample.fingerY,
-            tipX = predictedTip.x,
-            tipY = predictedTip.y,
-            velocityPxPerMs = sample.velocityPxPerMs,
+            tipX = clampedTipX,
+            tipY = clampedTipY,
+            velocityPxPerMs = safeVelocity,
             tiltDegrees = currentTiltDegrees
         )
-        return smoothedPoint
+        return anchoredPoint
     }
 
     fun onTouchUp(
@@ -152,7 +200,13 @@ class VirtualPenController(
         val endSample = inputProcessor.onUp(rawX, rawY, timestampMs, offX, offY, padWidthPx, padHeightPx)
         val finalized = smoothingEngine.finalizeStroke(activeRawStabilizedPoints, endSample, settings)
         activeRawStabilizedPoints.clear()
-        visualState = visualState.copy(isActive = false, velocityPxPerMs = 0f)
+        val endPt = finalized.lastOrNull()
+        visualState = visualState.copy(
+            isActive = false,
+            tipX = endPt?.x ?: visualState.tipX,
+            tipY = endPt?.y ?: visualState.tipY,
+            velocityPxPerMs = 0f
+        )
         return finalized
     }
 
