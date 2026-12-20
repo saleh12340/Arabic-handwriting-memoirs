@@ -171,5 +171,6 @@ data class AppSettings(
     // Touch hit-zone coverage within each line band (0.75..1.0); never overlaps adjacent lines
     val lineTouchBandScale: Float = 1.0f,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val appLanguage: AppLanguage = AppLanguage.ARABIC
+    val appLanguage: AppLanguage = AppLanguage.ARABIC,
+    val virtualPen: VirtualPenSettings = VirtualPenSettings()
 )

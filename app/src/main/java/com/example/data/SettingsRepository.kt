@@ -16,6 +16,7 @@ import com.example.model.PaperStyle
 import com.example.model.ThemeMode
 import com.example.model.ThermalConnectionType
 import com.example.model.ThermalPrinterSettings
+import com.example.model.VirtualPenSettings
 import com.example.model.WritingDirection
 import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.emptyPreferences
@@ -92,7 +93,8 @@ class SettingsRepository(private val context: Context) {
                 ?: ThemeMode.SYSTEM,
             appLanguage = prefs[Keys.APP_LANGUAGE]
                 ?.let { runCatching { AppLanguage.valueOf(it) }.getOrNull() }
-                ?: AppLanguage.ARABIC
+                ?: AppLanguage.ARABIC,
+            virtualPen = PenSettingsManager.read(prefs)
         )
     }
 
@@ -167,6 +169,10 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun setAppLanguage(language: AppLanguage) {
         context.settingsDataStore.edit { it[Keys.APP_LANGUAGE] = language.name }
+    }
+
+    suspend fun saveVirtualPenSettings(penSettings: VirtualPenSettings) {
+        context.settingsDataStore.edit { PenSettingsManager.write(it, penSettings) }
     }
 
     suspend fun saveThermalPrinter(

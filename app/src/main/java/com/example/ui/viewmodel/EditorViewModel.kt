@@ -527,8 +527,19 @@ class EditorViewModel(
         }
     }
 
-    fun onPadStrokeEnd(autoLiftDelaySec: Float) {
+    fun onPadStrokeEnd(autoLiftDelaySec: Float, finalizedPoints: List<VecPoint>? = null) {
         isTouchingPad = false
+        if (!finalizedPoints.isNullOrEmpty() && _uiState.value.activeTool != DrawingTool.ERASER) {
+            val clean = finalizedPoints.filter { it.x.isFinite() && it.y.isFinite() }
+            if (clean.isNotEmpty()) {
+                _uiState.update { state ->
+                    val strokes = state.padStrokes
+                    if (strokes.isEmpty()) return@update state
+                    val updatedLast = strokes.last().copy(points = clean)
+                    state.copy(padStrokes = strokes.dropLast(1) + updatedLast)
+                }
+            }
+        }
         scheduleDraftSave()
         if (_uiState.value.activeTool == DrawingTool.ERASER) return
         if (_uiState.value.padStrokes.isEmpty()) return

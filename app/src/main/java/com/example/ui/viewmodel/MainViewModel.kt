@@ -13,6 +13,7 @@ import com.example.model.PaperRuleColor
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
 import com.example.model.ThermalPrinterSettings
+import com.example.model.VirtualPenSettings
 import com.example.model.WritingDirection
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -141,6 +142,10 @@ class MainViewModel(
 
     fun setAppLanguage(language: AppLanguage) {
         viewModelScope.launch { runCatching { settingsRepository.setAppLanguage(language) } }
+    }
+
+    fun saveVirtualPenSettings(penSettings: VirtualPenSettings) {
+        viewModelScope.launch { runCatching { settingsRepository.saveVirtualPenSettings(penSettings) } }
     }
 
     fun saveThermalPrinter(name: String, address: String) {

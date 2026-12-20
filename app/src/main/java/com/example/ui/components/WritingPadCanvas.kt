@@ -8,16 +8,26 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -28,15 +38,21 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import com.example.engine.ArabicStrokeRenderer
 import com.example.engine.PathSmoothing
+import com.example.engine.VirtualPenController
+import com.example.engine.VirtualPenVisualState
 import com.example.engine.WordLifterEngine
 import com.example.model.DrawingTool
+import com.example.model.InkColor
 import com.example.model.PaperStyle
 import com.example.model.VecPoint
 import com.example.model.VectorStroke
+import com.example.model.VirtualPenSettings
 import com.example.model.WritingDirection
 import com.example.ui.theme.LocalAppStrings
 
@@ -51,11 +67,15 @@ fun WritingPadCanvas(
     onPadSizeChanged: (IntSize) -> Unit,
     onStrokeStart: (VecPoint) -> Unit,
     onStrokeMove: (VecPoint) -> Unit,
-    onStrokeEnd: () -> Unit,
+    onStrokeEnd: (List<VecPoint>?) -> Unit,
+    activeInkColor: InkColor = InkColor.BLACK,
+    virtualPenSettings: VirtualPenSettings = VirtualPenSettings(),
     modifier: Modifier = Modifier
 ) {
     val strings = LocalAppStrings.current
+    val density = LocalDensity.current.density
     val isDarkPad = paperStyle == PaperStyle.DARK_PAPER
+
     val padSurfaceColor by animateColorAsState(
         targetValue = if (isDarkPad) Color(0xFF1E2430) else Color(0xFFFFFDF8),
         label = "padBg"
@@ -75,6 +95,18 @@ fun WritingPadCanvas(
         isCountingDown -> MaterialTheme.colorScheme.secondary
         else -> MaterialTheme.colorScheme.outlineVariant
     }
+
+    // Virtual mediator pen engine & isolated visual state (read only inside VirtualPenOverlay Canvas!)
+    val penController = remember { VirtualPenController() }
+    var penVisualState by remember { mutableStateOf(VirtualPenVisualState()) }
+
+    val latestSettings by rememberUpdatedState(virtualPenSettings)
+    val latestDirection by rememberUpdatedState(direction)
+    val latestTool by rememberUpdatedState(activeTool)
+    val latestOnStart by rememberUpdatedState(onStrokeStart)
+    val latestOnMove by rememberUpdatedState(onStrokeMove)
+    val latestOnEnd by rememberUpdatedState(onStrokeEnd)
+    val latestDensity by rememberUpdatedState(density)
 
     Column(
         modifier = modifier
@@ -111,6 +143,7 @@ fun WritingPadCanvas(
                 .border(1.5.dp, borderColor, RoundedCornerShape(16.dp))
                 .onSizeChanged(onPadSizeChanged)
         ) {
+            // 1. Background guide lines + stabilized ink strokes
             Canvas(
                 modifier = Modifier
                     .fillMaxSize()
@@ -122,38 +155,119 @@ fun WritingPadCanvas(
                             val rawStartY = down.position.y
                             if (!rawStartX.isFinite() || !rawStartY.isFinite()) return@awaitEachGesture
                             down.consume()
-                            val startX = rawStartX.coerceIn(0f, size.width.toFloat())
-                            val startY = rawStartY.coerceIn(0f, size.height.toFloat())
-                            onStrokeStart(VecPoint(startX, startY))
+
+                            val padW = size.width.toFloat().coerceAtLeast(1f)
+                            val padH = size.height.toFloat().coerceAtLeast(1f)
+                            val toolAtDown = latestTool
+                            val settingsAtDown = latestSettings
+                            val dirAtDown = latestDirection
+
+                            if (toolAtDown == DrawingTool.ERASER) {
+                                penController.cancel()
+                                penVisualState = VirtualPenVisualState(isActive = false)
+                                latestOnStart(
+                                    VecPoint(
+                                        rawStartX.coerceIn(0f, padW),
+                                        rawStartY.coerceIn(0f, padH)
+                                    )
+                                )
+                            } else {
+                                val startPt = penController.onTouchDown(
+                                    rawX = rawStartX,
+                                    rawY = rawStartY,
+                                    timestampMs = down.uptimeMillis,
+                                    padWidthPx = padW,
+                                    padHeightPx = padH,
+                                    settings = settingsAtDown,
+                                    direction = dirAtDown,
+                                    density = latestDensity
+                                )
+                                penVisualState = penController.visualState
+                                if (startPt != null) {
+                                    latestOnStart(startPt)
+                                }
+                            }
+
+                            var lastMoveX: Float? = rawStartX
+                            var lastMoveY: Float? = rawStartY
+                            var lastTimestamp = down.uptimeMillis
 
                             while (true) {
                                 val event = awaitPointerEvent()
                                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                 if (event.type == PointerEventType.Release || !change.pressed) {
                                     change.consume()
-                                    onStrokeEnd()
+                                    if (toolAtDown == DrawingTool.ERASER) {
+                                        latestOnEnd(null)
+                                    } else {
+                                        val finalized = penController.onTouchUp(
+                                            rawX = if (change.position.x.isFinite()) change.position.x else lastMoveX,
+                                            rawY = if (change.position.y.isFinite()) change.position.y else lastMoveY,
+                                            timestampMs = change.uptimeMillis,
+                                            padWidthPx = padW,
+                                            padHeightPx = padH,
+                                            settings = settingsAtDown,
+                                            direction = dirAtDown,
+                                            density = latestDensity
+                                        )
+                                        penVisualState = penController.visualState
+                                        latestOnEnd(finalized)
+                                    }
                                     break
                                 }
                                 change.consume()
-                                val maxW = size.width.toFloat().coerceAtLeast(0f)
-                                val maxH = size.height.toFloat().coerceAtLeast(0f)
+
+                                // Process every historical sample so fast Arabic strokes never drop points
                                 for (hist in change.historical) {
                                     if (hist.position.x.isFinite() && hist.position.y.isFinite()) {
-                                        onStrokeMove(
-                                            VecPoint(
-                                                hist.position.x.coerceIn(0f, maxW),
-                                                hist.position.y.coerceIn(0f, maxH)
+                                        if (toolAtDown == DrawingTool.ERASER) {
+                                            latestOnMove(
+                                                VecPoint(
+                                                    hist.position.x.coerceIn(0f, padW),
+                                                    hist.position.y.coerceIn(0f, padH)
+                                                )
                                             )
-                                        )
+                                        } else {
+                                            val pt = penController.onTouchMove(
+                                                rawX = hist.position.x,
+                                                rawY = hist.position.y,
+                                                timestampMs = hist.uptimeMillis,
+                                                padWidthPx = padW,
+                                                padHeightPx = padH,
+                                                settings = settingsAtDown,
+                                                direction = dirAtDown,
+                                                density = latestDensity
+                                            )
+                                            if (pt != null) latestOnMove(pt)
+                                        }
                                     }
                                 }
+
                                 if (change.position.x.isFinite() && change.position.y.isFinite()) {
-                                    onStrokeMove(
-                                        VecPoint(
-                                            change.position.x.coerceIn(0f, maxW),
-                                            change.position.y.coerceIn(0f, maxH)
+                                    lastMoveX = change.position.x
+                                    lastMoveY = change.position.y
+                                    lastTimestamp = change.uptimeMillis
+                                    if (toolAtDown == DrawingTool.ERASER) {
+                                        latestOnMove(
+                                            VecPoint(
+                                                change.position.x.coerceIn(0f, padW),
+                                                change.position.y.coerceIn(0f, padH)
+                                            )
                                         )
-                                    )
+                                    } else {
+                                        val pt = penController.onTouchMove(
+                                            rawX = change.position.x,
+                                            rawY = change.position.y,
+                                            timestampMs = lastTimestamp,
+                                            padWidthPx = padW,
+                                            padHeightPx = padH,
+                                            settings = settingsAtDown,
+                                            direction = dirAtDown,
+                                            density = latestDensity
+                                        )
+                                        penVisualState = penController.visualState
+                                        if (pt != null) latestOnMove(pt)
+                                    }
                                 }
                             }
                         }
@@ -191,7 +305,7 @@ fun WritingPadCanvas(
 
                 for (stroke in strokes) {
                     val strokeW = PathSmoothing.strokeWidthForPad(this, stroke.thicknessName)
-                    PathSmoothing.drawVectorStroke(
+                    ArabicStrokeRenderer.drawStroke(
                         drawScope = this,
                         stroke = stroke,
                         paperStyle = paperStyle,
@@ -200,6 +314,18 @@ fun WritingPadCanvas(
                 }
             }
 
+            // 2. Non-interactive Smart Virtual Mediator Pen overlay (clipped strictly inside pad!)
+            if (activeTool == DrawingTool.PEN && virtualPenSettings.enabled && virtualPenSettings.showPenVisual) {
+                VirtualPenOverlay(
+                    stateProvider = { penVisualState },
+                    settings = virtualPenSettings,
+                    activeInkColor = activeInkColor,
+                    paperStyle = paperStyle,
+                    modifier = Modifier.testTag("virtual_pen_overlay")
+                )
+            }
+
+            // 3. Subtle guidance hint when pad is empty or erasing
             if (strokes.isEmpty() || activeTool == DrawingTool.ERASER) {
                 val hint = when {
                     activeTool == DrawingTool.ERASER -> strings.eraserPadHint
@@ -218,6 +344,55 @@ fun WritingPadCanvas(
                         .align(Alignment.TopCenter)
                         .padding(top = 8.dp, start = 12.dp, end = 12.dp)
                 )
+            }
+
+            // 4. Tiny non-intrusive active stabilization badge in bottom corner
+            if (activeTool == DrawingTool.PEN && virtualPenSettings.enabled) {
+                val levelLabel = if (direction == WritingDirection.RTL) {
+                    virtualPenSettings.stabilizationLevel.labelAr
+                } else {
+                    virtualPenSettings.stabilizationLevel.labelEn
+                }
+                Surface(
+                    shape = RoundedCornerShape(8.dp),
+                    color = if (isDarkPad) {
+                        Color(0xFF0F172A).copy(alpha = 0.65f)
+                    } else {
+                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+                    },
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .testTag("virtual_pen_status_badge")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (virtualPenSettings.showPenVisual) {
+                                        Color(0xFF2563EB)
+                                    } else {
+                                        MaterialTheme.colorScheme.secondary
+                                    }
+                                )
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = levelLabel,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isDarkPad) {
+                                Color(0xFFBFDBFE)
+                            } else {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            }
+                        )
+                    }
+                }
             }
         }
     }

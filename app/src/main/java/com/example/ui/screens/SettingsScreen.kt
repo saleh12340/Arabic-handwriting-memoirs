@@ -53,8 +53,10 @@ import com.example.model.PaperRuleColor
 import com.example.model.PaperSizePreset
 import com.example.model.PaperStyle
 import com.example.model.ThemeMode
+import com.example.model.VirtualPenSettings
 import com.example.model.WordSizePreset
 import com.example.model.WritingDirection
+import com.example.ui.components.VirtualPenSettingsCard
 import com.example.ui.theme.LocalAppStrings
 import java.util.Locale
 
@@ -74,6 +76,7 @@ fun SettingsScreen(
     onLineTouchBandScaleChange: (Float) -> Unit = {},
     onThemeModeChange: (ThemeMode) -> Unit,
     onAppLanguageChange: (AppLanguage) -> Unit,
+    onVirtualPenSettingsChange: (VirtualPenSettings) -> Unit = {},
     onBack: () -> Unit
 ) {
     val strings = LocalAppStrings.current
@@ -120,6 +123,14 @@ fun SettingsScreen(
                     .verticalScroll(rememberScrollState())
                     .padding(horizontal = 16.dp, vertical = 12.dp)
             ) {
+                // Smart Virtual Mediator Pen (with Live Test Pad)
+                VirtualPenSettingsCard(
+                    penSettings = settings.virtualPen,
+                    paperStyle = settings.paperStyle,
+                    direction = settings.defaultDirection,
+                    onPenSettingsChange = onVirtualPenSettingsChange
+                )
+
                 // Auto-Lift Delay Card
                 SettingsSectionCard(title = strings.settingsAutoLiftDelay) {
                     Row(

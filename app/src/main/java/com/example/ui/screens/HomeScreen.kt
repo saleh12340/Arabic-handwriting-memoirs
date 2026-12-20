@@ -3,8 +3,10 @@ package com.example.ui.screens
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -25,8 +27,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignLeft
 import androidx.compose.material.icons.automirrored.rounded.FormatAlignRight
@@ -41,14 +44,14 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
-import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -69,9 +72,11 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -101,6 +106,7 @@ fun HomeScreen(
     onOpenSettings: () -> Unit
 ) {
     val strings = LocalAppStrings.current
+    val isArabic = settings.appLanguage == AppLanguage.ARABIC
     var showCreateDialog by remember { mutableStateOf(false) }
     var renameTarget by remember { mutableStateOf<Notebook?>(null) }
     var deleteTarget by remember { mutableStateOf<Notebook?>(null) }
@@ -109,53 +115,74 @@ fun HomeScreen(
         contentWindowInsets = WindowInsets.safeDrawing,
         containerColor = MaterialTheme.colorScheme.background,
         topBar = {
-            CenterAlignedTopAppBar(
-                colors = TopAppBarDefaults.centerAlignedTopAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = {
-                    Text(
-                        text = strings.libraryTitle,
-                        style = MaterialTheme.typography.headlineMedium
-                    )
-                },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onToggleViewMode,
-                        modifier = Modifier.testTag("toggle_view_button")
-                    ) {
-                        Icon(
-                            imageVector = if (uiState.isGridView) {
-                                Icons.AutoMirrored.Rounded.ViewList
-                            } else {
-                                Icons.Rounded.GridView
-                            },
-                            contentDescription = strings.cdToggleView
+            Column(modifier = Modifier.fillMaxWidth()) {
+                CenterAlignedTopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.surface
+                    ),
+                    title = {
+                        Text(
+                            text = strings.libraryTitle,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onToggleViewMode,
+                            modifier = Modifier.testTag("toggle_view_button")
+                        ) {
+                            Icon(
+                                imageVector = if (uiState.isGridView) {
+                                    Icons.AutoMirrored.Rounded.ViewList
+                                } else {
+                                    Icons.Rounded.GridView
+                                },
+                                contentDescription = strings.cdToggleView,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                    },
+                    actions = {
+                        IconButton(
+                            onClick = onOpenSettings,
+                            modifier = Modifier.testTag("settings_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = strings.cdSettings,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
-                },
-                actions = {
-                    IconButton(
-                        onClick = onOpenSettings,
-                        modifier = Modifier.testTag("settings_button")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Settings,
-                            contentDescription = strings.cdSettings
-                        )
-                    }
-                }
-            )
+                )
+                HorizontalDivider(
+                    thickness = 0.75.dp,
+                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.75f)
+                )
+            }
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(
+            FloatingActionButton(
                 onClick = { showCreateDialog = true },
-                icon = { Icon(Icons.Rounded.Add, contentDescription = null) },
-                text = { Text(strings.newNotebook) },
+                shape = RoundedCornerShape(14.dp),
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("new_notebook_fab")
-            )
+                elevation = FloatingActionButtonDefaults.elevation(
+                    defaultElevation = 2.dp,
+                    pressedElevation = 4.dp
+                ),
+                modifier = Modifier
+                    .size(50.dp)
+                    .testTag("new_notebook_fab")
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.Add,
+                    contentDescription = strings.newNotebook,
+                    modifier = Modifier.size(22.dp)
+                )
+            }
         }
     ) { innerPadding ->
         Box(
@@ -167,50 +194,62 @@ fun HomeScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 900.dp)
-                    .padding(horizontal = 16.dp)
+                    .widthIn(max = 820.dp)
+                    .padding(horizontal = 12.dp)
             ) {
-                OutlinedTextField(
-                    value = uiState.searchQuery,
-                    onValueChange = onSearchChange,
-                    placeholder = { Text(strings.searchNotebooksHint) },
-                    leadingIcon = {
-                        Icon(Icons.Rounded.Search, contentDescription = null)
-                    },
-                    trailingIcon = {
-                        if (uiState.searchQuery.isNotEmpty()) {
-                            IconButton(onClick = { onSearchChange("") }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = strings.cdClearSearch
-                                )
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 8.dp)
-                        .testTag("search_notebooks_input")
+                Spacer(modifier = Modifier.height(10.dp))
+
+                // Compact, neatly ruled search field
+                CompactSearchField(
+                    query = uiState.searchQuery,
+                    placeholder = strings.searchNotebooksHint,
+                    clearDescription = strings.cdClearSearch,
+                    onQueryChange = onSearchChange
                 )
 
                 AnimatedVisibility(visible = uiState.searchQuery.isNotBlank()) {
                     Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                        shape = RoundedCornerShape(8.dp),
+                        color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.55f),
+                        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(bottom = 8.dp)
+                            .padding(top = 6.dp)
                             .testTag("search_disclaimer_banner")
                     ) {
                         Text(
                             text = strings.searchDisclaimerBanner,
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         )
                     }
+                }
+
+                // Subtle ruled section count strip for crisp ledger alignment
+                if (uiState.isLoaded && uiState.results.isNotEmpty()) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = 4.dp, top = 10.dp, bottom = 6.dp)
+                    ) {
+                        Text(
+                            text = if (isArabic) "السجلات والدفاتر" else "Notebooks",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Text(
+                            text = "${uiState.results.size}",
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    HorizontalDivider(
+                        thickness = 0.75.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                    )
                 }
 
                 if (uiState.isLoaded && uiState.results.isEmpty()) {
@@ -229,19 +268,18 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         LazyVerticalGrid(
-                            columns = GridCells.Adaptive(minSize = 168.dp),
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            columns = GridCells.Adaptive(minSize = 148.dp),
+                            contentPadding = PaddingValues(top = 10.dp, bottom = 84.dp),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(uiState.results, key = { it.notebook.id }) { match ->
                                 val notebook = match.notebook
-                                NotebookCard(
+                                CompactGridNotebookCard(
                                     notebook = notebook,
                                     matchSnippet = match.snippet,
                                     settings = settings,
-                                    isCompactGrid = true,
                                     onClick = { onOpenNotebook(notebook.id) },
                                     onRename = { renameTarget = notebook },
                                     onDelete = { deleteTarget = notebook }
@@ -257,11 +295,13 @@ fun HomeScreen(
                         modifier = Modifier.weight(1f)
                     ) {
                         LazyColumn(
-                            contentPadding = PaddingValues(top = 8.dp, bottom = 96.dp),
-                            verticalArrangement = Arrangement.spacedBy(12.dp),
+                            contentPadding = PaddingValues(top = 4.dp, bottom = 84.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
-                            items(uiState.results, key = { it.notebook.id }) { match ->
+                            itemsIndexed(
+                                items = uiState.results,
+                                key = { _, match -> match.notebook.id }
+                            ) { index, match ->
                                 val notebook = match.notebook
                                 val swipeState = rememberSwipeToDismissBoxState(
                                     confirmValueChange = { value ->
@@ -286,14 +326,13 @@ fun HomeScreen(
                                         val bgColor = when {
                                             isRename -> MaterialTheme.colorScheme.primaryContainer
                                             isDelete -> MaterialTheme.colorScheme.errorContainer
-                                            else -> MaterialTheme.colorScheme.surfaceVariant
+                                            else -> MaterialTheme.colorScheme.surfaceContainerLow
                                         }
                                         Box(
                                             modifier = Modifier
                                                 .fillMaxSize()
-                                                .clip(MaterialTheme.shapes.large)
                                                 .background(bgColor)
-                                                .padding(horizontal = 20.dp),
+                                                .padding(horizontal = 16.dp),
                                             contentAlignment = if (isRename) {
                                                 Alignment.CenterStart
                                             } else {
@@ -305,12 +344,13 @@ fun HomeScreen(
                                                     Icon(
                                                         imageVector = Icons.Rounded.Edit,
                                                         contentDescription = strings.rename,
-                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                        modifier = Modifier.size(18.dp)
                                                     )
-                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
                                                     Text(
                                                         text = strings.rename,
-                                                        style = MaterialTheme.typography.labelLarge,
+                                                        style = MaterialTheme.typography.labelMedium,
                                                         color = MaterialTheme.colorScheme.onPrimaryContainer
                                                     )
                                                 }
@@ -318,30 +358,35 @@ fun HomeScreen(
                                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                                     Text(
                                                         text = strings.delete,
-                                                        style = MaterialTheme.typography.labelLarge,
+                                                        style = MaterialTheme.typography.labelMedium,
                                                         color = MaterialTheme.colorScheme.onErrorContainer
                                                     )
-                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Spacer(modifier = Modifier.width(6.dp))
                                                     Icon(
                                                         imageVector = Icons.Rounded.DeleteOutline,
                                                         contentDescription = strings.delete,
-                                                        tint = MaterialTheme.colorScheme.onErrorContainer
+                                                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                                                        modifier = Modifier.size(18.dp)
                                                     )
                                                 }
                                             }
                                         }
                                     }
                                 ) {
-                                    NotebookCard(
+                                    RuledLedgerNotebookRow(
                                         notebook = notebook,
                                         matchSnippet = match.snippet,
                                         settings = settings,
-                                        isCompactGrid = false,
                                         onClick = { onOpenNotebook(notebook.id) },
                                         onRename = { renameTarget = notebook },
                                         onDelete = { deleteTarget = notebook }
                                     )
                                 }
+                                HorizontalDivider(
+                                    thickness = 0.6.dp,
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.padding(horizontal = 4.dp)
+                                )
                             }
                         }
                     }
@@ -400,36 +445,225 @@ fun HomeScreen(
 }
 
 @Composable
-private fun NotebookCard(
+private fun CompactSearchField(
+    query: String,
+    placeholder: String,
+    clearDescription: String,
+    onQueryChange: (String) -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 12.dp, end = 4.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.Search,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Box(
+                contentAlignment = Alignment.CenterStart,
+                modifier = Modifier.weight(1f)
+            ) {
+                if (query.isEmpty()) {
+                    Text(
+                        text = placeholder,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                BasicTextField(
+                    value = query,
+                    onValueChange = onQueryChange,
+                    singleLine = true,
+                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                        color = MaterialTheme.colorScheme.onSurface
+                    ),
+                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("search_notebooks_input")
+                )
+            }
+            if (query.isNotEmpty()) {
+                IconButton(onClick = { onQueryChange("") }) {
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = clearDescription,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(17.dp)
+                    )
+                }
+            } else {
+                Spacer(modifier = Modifier.width(8.dp))
+            }
+        }
+    }
+}
+
+/**
+ * Compact horizontal ruled ledger row — clean, calm, neatly aligned, showing 2.5x more notebooks
+ * per screen than tall stacked cards while preserving real handwriting thumbnails.
+ */
+@Composable
+private fun RuledLedgerNotebookRow(
     notebook: Notebook,
     matchSnippet: String? = null,
     settings: AppSettings,
-    isCompactGrid: Boolean,
     onClick: () -> Unit,
     onRename: () -> Unit,
     onDelete: () -> Unit
 ) {
     val strings = LocalAppStrings.current
     var menuExpanded by remember { mutableStateOf(false) }
-    val dateLocale = if (settings.appLanguage == AppLanguage.ARABIC) Locale("ar") else Locale.getDefault()
+    val dateLocale = if (settings.appLanguage == AppLanguage.ARABIC) {
+        Locale.forLanguageTag("ar")
+    } else {
+        Locale.getDefault()
+    }
     val dateText = remember(notebook.updatedAt, settings.appLanguage) {
         DateFormat.getDateInstance(DateFormat.MEDIUM, dateLocale).format(Date(notebook.updatedAt))
     }
     val wordCountText = strings.wordsCountLabel(notebook.wordCount)
 
-    ElevatedCard(
-        shape = MaterialTheme.shapes.large,
-        elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
-        colors = CardDefaults.elevatedCardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier
             .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(onClick = onClick)
+            .padding(start = 10.dp, end = 2.dp, top = 8.dp, bottom = 8.dp)
+            .testTag("notebook_card_${notebook.id}")
+    ) {
+        NotebookThumbnailCanvas(
+            tokens = notebook.tokens,
+            direction = notebook.direction,
+            paperStyle = settings.paperStyle,
+            wordSpacingDp = settings.wordSpacingDp,
+            liftedWordScale = settings.liftedWordScale,
+            modifier = Modifier
+                .width(62.dp)
+                .height(48.dp)
+                .clip(RoundedCornerShape(7.dp))
+                .border(0.6.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(7.dp))
+        )
+
+        Spacer(modifier = Modifier.width(10.dp))
+
+        Column(modifier = Modifier.weight(1f)) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = notebook.title,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Surface(
+                    shape = RoundedCornerShape(4.dp),
+                    color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f)
+                ) {
+                    Text(
+                        text = if (notebook.direction == WritingDirection.RTL) "عربي" else "LTR",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = "$wordCountText  ·  $dateText",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!matchSnippet.isNullOrBlank()) {
+                Spacer(modifier = Modifier.height(3.dp))
+                Text(
+                    text = matchSnippet,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        Box {
+            IconButton(onClick = { menuExpanded = true }) {
+                Icon(
+                    imageVector = Icons.Rounded.MoreVert,
+                    contentDescription = strings.cdMoreOptions,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            NotebookItemMenu(
+                expanded = menuExpanded,
+                onDismiss = { menuExpanded = false },
+                onRename = {
+                    menuExpanded = false
+                    onRename()
+                },
+                onDelete = {
+                    menuExpanded = false
+                    onDelete()
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun CompactGridNotebookCard(
+    notebook: Notebook,
+    matchSnippet: String? = null,
+    settings: AppSettings,
+    onClick: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    var menuExpanded by remember { mutableStateOf(false) }
+    val dateLocale = if (settings.appLanguage == AppLanguage.ARABIC) {
+        Locale.forLanguageTag("ar")
+    } else {
+        Locale.getDefault()
+    }
+    val dateText = remember(notebook.updatedAt, settings.appLanguage) {
+        DateFormat.getDateInstance(DateFormat.SHORT, dateLocale).format(Date(notebook.updatedAt))
+    }
+
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.8f)),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
             .testTag("notebook_card_${notebook.id}")
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(8.dp)) {
             NotebookThumbnailCanvas(
                 tokens = notebook.tokens,
                 direction = notebook.direction,
@@ -438,10 +672,12 @@ private fun NotebookCard(
                 liftedWordScale = settings.liftedWordScale,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(if (isCompactGrid) 96.dp else 84.dp)
+                    .height(66.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .border(0.5.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f), RoundedCornerShape(6.dp))
             )
 
-            Spacer(modifier = Modifier.height(12.dp))
+            Spacer(modifier = Modifier.height(6.dp))
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -450,100 +686,89 @@ private fun NotebookCard(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = notebook.title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.secondaryContainer
-                        ) {
-                            Text(
-                                text = if (notebook.direction == WritingDirection.RTL) "عربي" else "LTR",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSecondaryContainer,
-                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                            )
-                        }
+                    Text(
+                        text = "${notebook.wordCount} · $dateText",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (!matchSnippet.isNullOrBlank()) {
                         Text(
-                            text = wordCountText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            text = matchSnippet,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = dateText,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (!matchSnippet.isNullOrBlank()) {
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Surface(
-                            shape = RoundedCornerShape(6.dp),
-                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
-                        ) {
-                            Text(
-                                text = matchSnippet,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
                 }
-
                 Box {
                     IconButton(onClick = { menuExpanded = true }) {
                         Icon(
                             imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = strings.cdMoreOptions
+                            contentDescription = strings.cdMoreOptions,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
-                    DropdownMenu(
+                    NotebookItemMenu(
                         expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        DropdownMenuItem(
-                            text = { Text(strings.rename) },
-                            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null) },
-                            onClick = {
-                                menuExpanded = false
-                                onRename()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = {
-                                Text(
-                                    text = strings.delete,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(
-                                    Icons.Rounded.DeleteOutline,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.error
-                                )
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onDelete()
-                            }
-                        )
-                    }
+                        onDismiss = { menuExpanded = false },
+                        onRename = {
+                            menuExpanded = false
+                            onRename()
+                        },
+                        onDelete = {
+                            menuExpanded = false
+                            onDelete()
+                        }
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun NotebookItemMenu(
+    expanded: Boolean,
+    onDismiss: () -> Unit,
+    onRename: () -> Unit,
+    onDelete: () -> Unit
+) {
+    val strings = LocalAppStrings.current
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss
+    ) {
+        DropdownMenuItem(
+            text = { Text(strings.rename) },
+            leadingIcon = { Icon(Icons.Rounded.Edit, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            onClick = onRename
+        )
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = strings.delete,
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            leadingIcon = {
+                Icon(
+                    Icons.Rounded.DeleteOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(18.dp)
+                )
+            },
+            onClick = onDelete
+        )
     }
 }
 
@@ -555,7 +780,7 @@ private fun EmptyLibraryState(
 ) {
     val strings = LocalAppStrings.current
     Column(
-        modifier = modifier.padding(24.dp),
+        modifier = modifier.padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
@@ -564,32 +789,34 @@ private fun EmptyLibraryState(
             contentDescription = strings.cdEmptyIllustration,
             contentScale = ContentScale.Crop,
             modifier = Modifier
-                .widthIn(max = 280.dp)
-                .height(190.dp)
-                .clip(RoundedCornerShape(24.dp))
+                .widthIn(max = 200.dp)
+                .height(136.dp)
+                .clip(RoundedCornerShape(16.dp))
+                .border(0.75.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f), RoundedCornerShape(16.dp))
         )
-        Spacer(modifier = Modifier.height(20.dp))
+        Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = if (hasSearchQuery) strings.emptySearchTitle else strings.emptyLibraryTitle,
-            style = MaterialTheme.typography.headlineMedium,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.SemiBold),
             textAlign = TextAlign.Center
         )
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
         Text(
             text = if (hasSearchQuery) strings.emptySearchSubtitle else strings.emptyLibrarySubtitle,
-            style = MaterialTheme.typography.bodyMedium,
+            style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
-            modifier = Modifier.widthIn(max = 360.dp)
+            modifier = Modifier.widthIn(max = 300.dp)
         )
         if (!hasSearchQuery) {
-            Spacer(modifier = Modifier.height(20.dp))
+            Spacer(modifier = Modifier.height(16.dp))
             Button(
                 onClick = onCreateClick,
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier.height(48.dp)
             ) {
-                Icon(Icons.Rounded.Add, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
+                Icon(Icons.Rounded.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(strings.createFirstNotebook)
             }
         }
@@ -610,7 +837,7 @@ private fun CreateNotebookDialog(
         onDismissRequest = onDismiss,
         title = { Text(strings.dialogNewNotebookTitle) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 OutlinedTextField(
                     value = title,
                     onValueChange = { title = it },

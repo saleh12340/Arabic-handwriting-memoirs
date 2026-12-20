@@ -542,6 +542,15 @@ fun EditorScreen(
                                 }
                             )
                             DropdownMenuItem(
+                                text = { Text(strings.vpenSettingsMenu) },
+                                leadingIcon = { Icon(Icons.Rounded.Edit, null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    viewModel.persistNow()
+                                    onOpenSettings()
+                                }
+                            )
+                            DropdownMenuItem(
                                 text = { Text(strings.editorSelectLinesMode) },
                                 leadingIcon = { Icon(Icons.Rounded.Checklist, null) },
                                 onClick = {
@@ -1106,13 +1115,17 @@ fun EditorScreen(
                             activeTool = state.activeTool,
                             liftProgress = state.liftProgress,
                             isCountingDown = state.isCountingDown,
+                            activeInkColor = state.activeInkColor,
+                            virtualPenSettings = settings.virtualPen,
                             onPadSizeChanged = {
                                 padSize = it
                                 viewModel.updatePadHeight(it.height.toFloat())
                             },
                             onStrokeStart = { pt -> viewModel.onPadStrokeStart(pt) },
                             onStrokeMove = { pt -> viewModel.onPadStrokeMove(pt) },
-                            onStrokeEnd = { viewModel.onPadStrokeEnd(settings.autoLiftDelaySec) },
+                            onStrokeEnd = { finalized ->
+                                viewModel.onPadStrokeEnd(settings.autoLiftDelaySec, finalized)
+                            },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(padWeight)

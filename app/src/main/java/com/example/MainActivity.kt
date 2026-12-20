@@ -236,6 +236,7 @@ fun InkLiftAppRoot() {
                         onLineTouchBandScaleChange = mainViewModel::setLineTouchBandScale,
                         onThemeModeChange = mainViewModel::setThemeMode,
                         onAppLanguageChange = mainViewModel::setAppLanguage,
+                        onVirtualPenSettingsChange = mainViewModel::saveVirtualPenSettings,
                         onBack = safePopBackStack
                     )
                 }
