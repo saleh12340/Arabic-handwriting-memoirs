@@ -200,7 +200,7 @@ class VirtualPenEngineTest {
             assertEquals("tipX drifted from ink point on step $i", pt!!.x, controller.visualState.tipX, 0.001f)
             assertEquals("tipY drifted from ink point on step $i", pt.y, controller.visualState.tipY, 0.001f)
             assertTrue("tilt must remain finite", controller.visualState.tiltDegrees.isFinite())
-            assertTrue("tilt must stay in safe bounds", controller.visualState.tiltDegrees in -52f..52f)
+            assertTrue("tilt must stay in safe bounds", controller.visualState.tiltDegrees in -128f..128f)
         }
 
         val finalized = controller.onTouchUp(160f, 240f, t + 12L, padW, padH, settings, WritingDirection.RTL, density)
@@ -208,6 +208,16 @@ class VirtualPenEngineTest {
         assertEquals(0f, controller.visualState.velocityPxPerMs, 0.001f)
         assertEquals(finalized.last().x, controller.visualState.tipX, 0.001f)
         assertEquals(finalized.last().y, controller.visualState.tipY, 0.001f)
+    }
+
+    @Test
+    fun `bottom edge touch reaches full bottom line of compact writing pad`() {
+        val controller = VirtualPenController()
+        val settings = VirtualPenSettings(enabled = true, offsetYdp = 24f)
+        val padH = 220f
+        val bottom = controller.onTouchDown(300f, padH, 0L, 600f, padH, settings, WritingDirection.RTL, 2f)
+        assertNotNull(bottom)
+        assertEquals(padH, bottom!!.y, 0.01f)
     }
 
     @Test

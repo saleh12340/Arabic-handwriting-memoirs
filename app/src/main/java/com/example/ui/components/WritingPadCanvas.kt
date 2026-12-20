@@ -119,14 +119,14 @@ fun WritingPadCanvas(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 2.dp)
+            .padding(horizontal = 10.dp, vertical = 1.dp)
     ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(4.dp)
-                .padding(horizontal = 8.dp)
-                .clip(RoundedCornerShape(4.dp))
+                .height(3.dp)
+                .padding(horizontal = 10.dp)
+                .clip(RoundedCornerShape(3.dp))
                 .background(MaterialTheme.colorScheme.surfaceContainerHigh)
         ) {
             if (isCountingDown || liftProgress > 0f) {
@@ -143,15 +143,15 @@ fun WritingPadCanvas(
         }
 
         Surface(
-            shape = RoundedCornerShape(18.dp),
+            shape = RoundedCornerShape(14.dp),
             color = padSurfaceColor,
-            shadowElevation = 3.dp,
+            shadowElevation = 2.dp,
             tonalElevation = 1.dp,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(top = 4.dp)
-                .border(1.5.dp, borderColor, RoundedCornerShape(18.dp))
-                .clip(RoundedCornerShape(18.dp))
+                .padding(top = 3.dp)
+                .border(1.25.dp, borderColor, RoundedCornerShape(14.dp))
+                .clip(RoundedCornerShape(14.dp))
                 .onSizeChanged(onPadSizeChanged)
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
@@ -289,8 +289,8 @@ fun WritingPadCanvas(
                 val w = size.width
                 val h = size.height
                 val baselineY = h * WordLifterEngine.PAD_BASELINE_RATIO
-                val ascenderY = h * 0.24f
-                val descenderY = h * 0.84f
+                val ascenderY = h * 0.22f
+                val descenderY = h * 0.88f
                 val dashEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
 
                 drawLine(

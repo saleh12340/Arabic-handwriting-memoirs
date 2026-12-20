@@ -179,15 +179,29 @@ class EditorViewModel(
     }
 
     fun setInputMode(mode: InputMode) {
+        if (mode == _uiState.value.inputMode) return
         if (mode == InputMode.KEYBOARD) {
             cancelCountdown()
-        }
-        _uiState.update {
-            it.copy(
-                inputMode = mode,
-                isCountingDown = if (mode == InputMode.KEYBOARD) false else it.isCountingDown,
-                liftProgress = if (mode == InputMode.KEYBOARD) 0f else it.liftProgress
-            )
+            _uiState.update {
+                it.copy(
+                    inputMode = InputMode.KEYBOARD,
+                    isCountingDown = false,
+                    liftProgress = 0f,
+                    selectedTokenId = null
+                )
+            }
+        } else {
+            // Auto-commit any active inline typed word before switching back to the pen
+            if (_uiState.value.keyboardDraft.isNotBlank()) {
+                commitKeyboardText()
+            }
+            _uiState.update {
+                it.copy(
+                    inputMode = InputMode.HANDWRITING,
+                    activeTool = DrawingTool.PEN,
+                    selectedTokenId = null
+                )
+            }
         }
     }
 
@@ -197,6 +211,165 @@ class EditorViewModel(
 
     fun clearKeyboardDraft() {
         _uiState.update { it.copy(keyboardDraft = "") }
+    }
+
+    /**
+     * Handles real-time keystrokes directly onto the notebook sheet using a leading invisible
+     * sentinel (\u200B) so Backspace works even when the current word is empty.
+     */
+    fun onInlineKeyboardInput(rawValue: String) {
+        if (!rawValue.contains(INLINE_SENTINEL) && rawValue.isEmpty()) {
+            deletePreviousForKeyboard()
+            return
+        }
+        val clean = rawValue.replace(INLINE_SENTINEL, "").replace("\r\n", "\n").replace('\r', '\n')
+        if (clean.isEmpty()) {
+            if (_uiState.value.keyboardDraft.isNotEmpty()) {
+                _uiState.update { it.copy(keyboardDraft = "") }
+            }
+            return
+        }
+
+        // If user hit Enter or Space, commit complete words/newlines straight onto the page
+        if (clean.contains('\n') || clean.any { it == ' ' || it == '\t' }) {
+            val endsWithBreakOrSpace = clean.last() == '\n' || clean.last() == ' ' || clean.last() == '\t'
+            val parts = mutableListOf<LiftedToken>()
+            var trailingDraft = ""
+            val currentState = _uiState.value
+
+            val lines = clean.split('\n')
+            lines.forEachIndexed { lineIdx, lineText ->
+                if (lineIdx > 0) {
+                    parts.add(LiftedToken(id = UUID.randomUUID().toString(), type = WordTokenType.LINE_BREAK))
+                }
+                val isLastLine = lineIdx == lines.lastIndex
+                if (isLastLine && !endsWithBreakOrSpace) {
+                    val lastSpaceIdx = lineText.indexOfLast { it == ' ' || it == '\t' }
+                    if (lastSpaceIdx >= 0) {
+                        val readyPart = lineText.substring(0, lastSpaceIdx)
+                        trailingDraft = lineText.substring(lastSpaceIdx + 1)
+                        val readyWords = readyPart.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                        for (w in readyWords) {
+                            parts.add(
+                                TypedTextRenderer.buildTypedWordToken(
+                                    word = w,
+                                    colorName = currentState.activeInkColor.name,
+                                    thicknessName = currentState.activeThickness.name,
+                                    scaleFactor = latestNewWordScale
+                                )
+                            )
+                        }
+                    } else {
+                        trailingDraft = lineText
+                    }
+                } else {
+                    val readyWords = lineText.trim().split(Regex("\\s+")).filter { it.isNotBlank() }
+                    for (w in readyWords) {
+                        parts.add(
+                            TypedTextRenderer.buildTypedWordToken(
+                                word = w,
+                                colorName = currentState.activeInkColor.name,
+                                thicknessName = currentState.activeThickness.name,
+                                scaleFactor = latestNewWordScale
+                            )
+                        )
+                    }
+                }
+            }
+
+            if (parts.isNotEmpty()) {
+                pushUndoSnapshot(currentState)
+                val updatedTokens = currentState.tokens.toMutableList()
+                val insertIdx = currentState.editingInsertIndex
+                val keepTargetLine = currentState.activeTargetLineIndex
+                val lineBreaksAdded = parts.count { it.type == WordTokenType.LINE_BREAK }
+                val nextInsertIdx: Int?
+                val nextTargetLine: Int?
+                if (insertIdx != null && insertIdx in 0..updatedTokens.size) {
+                    updatedTokens.addAll(insertIdx, parts)
+                    nextInsertIdx = insertIdx + parts.size
+                    nextTargetLine = if (keepTargetLine != null) keepTargetLine + lineBreaksAdded else null
+                } else {
+                    updatedTokens.addAll(parts)
+                    nextInsertIdx = null
+                    nextTargetLine = null
+                }
+                _uiState.update {
+                    it.copy(
+                        tokens = updatedTokens,
+                        keyboardDraft = trailingDraft,
+                        editingInsertIndex = nextInsertIdx,
+                        activeTargetLineIndex = nextTargetLine,
+                        selectedTokenId = null,
+                        canUndo = undoStack.isNotEmpty(),
+                        canRedo = redoStack.isNotEmpty()
+                    )
+                }
+                persistNow()
+            } else {
+                _uiState.update { it.copy(keyboardDraft = trailingDraft) }
+            }
+        } else {
+            _uiState.update { it.copy(keyboardDraft = clean, selectedTokenId = null) }
+        }
+    }
+
+    /**
+     * Deletes the last typed character of the live inline word, or if empty, deletes the
+     * previous word/space/line-break token right before the active cursor on the page.
+     */
+    fun deletePreviousForKeyboard() {
+        val state = _uiState.value
+        if (state.keyboardDraft.isNotEmpty()) {
+            _uiState.update { it.copy(keyboardDraft = it.keyboardDraft.dropLast(1)) }
+            return
+        }
+        if (state.tokens.isEmpty()) return
+        val removeIdx = state.editingInsertIndex?.let { it - 1 } ?: state.tokens.lastIndex
+        if (removeIdx !in state.tokens.indices) return
+
+        pushUndoSnapshot(state)
+        val removed = state.tokens[removeIdx]
+        val updated = state.tokens.toMutableList().apply { removeAt(removeIdx) }
+        val nextInsertIdx = if (state.editingInsertIndex != null) removeIdx else null
+        val nextTargetLine = when {
+            state.activeTargetLineIndex == null -> null
+            removed.type == WordTokenType.LINE_BREAK -> (state.activeTargetLineIndex - 1).coerceAtLeast(0)
+            else -> state.activeTargetLineIndex
+        }
+        _uiState.update {
+            it.copy(
+                tokens = updated,
+                editingInsertIndex = nextInsertIdx,
+                activeTargetLineIndex = nextTargetLine,
+                selectedTokenId = null,
+                canUndo = undoStack.isNotEmpty(),
+                canRedo = redoStack.isNotEmpty()
+            )
+        }
+        persistNow()
+    }
+
+    /**
+     * Removes only the most recent stroke drawn inside the handwriting pad.
+     */
+    fun undoLastPadStroke() {
+        if (_uiState.value.inputMode == InputMode.KEYBOARD) {
+            deletePreviousForKeyboard()
+            return
+        }
+        cancelCountdown()
+        val strokes = _uiState.value.padStrokes
+        if (strokes.isEmpty()) return
+        val remaining = strokes.dropLast(1)
+        _uiState.update {
+            it.copy(
+                padStrokes = remaining,
+                liftProgress = 0f,
+                isCountingDown = false
+            )
+        }
+        scheduleDraftSave()
     }
 
     fun commitKeyboardText() {
@@ -298,6 +471,9 @@ class EditorViewModel(
      * of a line (including empty or freed lines) without moving any existing words.
      */
     fun selectLineAtTap(target: LineTapTarget) {
+        if (_uiState.value.inputMode == InputMode.KEYBOARD && _uiState.value.keyboardDraft.isNotBlank()) {
+            commitKeyboardText()
+        }
         val state = _uiState.value
         val safeInsert = target.insertTokenIndex.coerceIn(0, state.tokens.size)
         _uiState.update {
@@ -929,6 +1105,10 @@ class EditorViewModel(
         cancelCountdown()
         draftSaveJob?.cancel()
         super.onCleared()
+    }
+
+    companion object {
+        const val INLINE_SENTINEL: String = "\u200B"
     }
 
     class Factory(

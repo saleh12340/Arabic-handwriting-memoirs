@@ -57,9 +57,20 @@ class TouchInputProcessor {
         val maxH = padHeightPx.coerceAtLeast(1f)
         val safeRawX = rawX.coerceIn(0f, maxW)
         val safeRawY = rawY.coerceIn(0f, maxH)
+
+        // Taper vertical lift near the bottom edge so users can comfortably write
+        // descenders and numbers all the way down to the bottom of a compact pad.
+        val bottomStart = maxH * 0.84f
+        val effectiveOffsetY = if (safeRawY > bottomStart && offsetYPx > 0f) {
+            val remaining = (maxH - safeRawY) / (maxH - bottomStart).coerceAtLeast(1f)
+            offsetYPx * remaining.coerceIn(0f, 1f)
+        } else {
+            offsetYPx
+        }
+
         return VecPoint(
             x = (safeRawX + offsetXPx).coerceIn(0f, maxW),
-            y = (safeRawY - offsetYPx).coerceIn(0f, maxH)
+            y = (safeRawY - effectiveOffsetY).coerceIn(0f, maxH)
         )
     }
 

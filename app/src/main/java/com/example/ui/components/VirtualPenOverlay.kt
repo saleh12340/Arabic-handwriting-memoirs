@@ -132,12 +132,12 @@ private fun drawVirtualMediatorPen(
         center = tip
     )
 
-    // Draw metallic blue digital pen body anchored so the exact nib point sits at (tipX, tipY)
+    // Draw compact, sleek metallic blue digital pen body anchored precisely at (tipX, tipY)
     withTransform({
         translate(left = tip.x, top = tip.y)
-        rotate(degrees = state.tiltDegrees.coerceIn(-55f, 55f), pivot = Offset.Zero)
+        rotate(degrees = state.tiltDegrees.coerceIn(-132f, 132f), pivot = Offset.Zero)
     }) {
-        val s = sizeScale * density
+        val s = sizeScale * density * 0.68f
         val bodyHalfW = 4.9f * s
         val coneStart = -14.5f * s
         val gripEnd = -31.5f * s

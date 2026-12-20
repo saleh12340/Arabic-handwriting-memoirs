@@ -61,22 +61,33 @@ class VirtualPenController(
     private fun computeEdgeAwareTilt(
         rawTilt: Float,
         tipX: Float,
-        padWidthPx: Float
+        tipY: Float,
+        padWidthPx: Float,
+        padHeightPx: Float
     ): Float {
         if (padWidthPx <= 0f) return rawTilt
         val normalizedX = (tipX / padWidthPx).coerceIn(0f, 1f)
-        // Gently steer the barrel toward the center when writing very close to left/right pad margins
-        return when {
-            normalizedX < 0.14f && rawTilt < 0f -> {
-                val blend = ((0.14f - normalizedX) / 0.14f).coerceIn(0f, 1f)
-                rawTilt * (1f - blend) + 28f * blend
+        val sideAdjusted = when {
+            normalizedX < 0.16f && rawTilt < 0f -> {
+                val blend = ((0.16f - normalizedX) / 0.16f).coerceIn(0f, 1f)
+                rawTilt * (1f - blend) + 30f * blend
             }
-            normalizedX > 0.86f && rawTilt > 0f -> {
-                val blend = ((normalizedX - 0.86f) / 0.14f).coerceIn(0f, 1f)
-                rawTilt * (1f - blend) + (-28f) * blend
+            normalizedX > 0.84f && rawTilt > 0f -> {
+                val blend = ((normalizedX - 0.84f) / 0.16f).coerceIn(0f, 1f)
+                rawTilt * (1f - blend) + (-30f) * blend
             }
             else -> rawTilt
-        }.coerceIn(-52f, 52f)
+        }
+        // When writing very near the top edge of a compact pad, rotate the pen slightly downward-sideways
+        // so the barrel remains clearly visible instead of clipping completely above the top border.
+        val topAdjusted = if (padHeightPx > 0f && tipY < padHeightPx * 0.28f) {
+            val topBlend = ((padHeightPx * 0.28f - tipY) / (padHeightPx * 0.28f)).coerceIn(0f, 1f)
+            val downwardSide = if (sideAdjusted <= 0f) -112f else 112f
+            sideAdjusted * (1f - topBlend) + downwardSide * topBlend
+        } else {
+            sideAdjusted
+        }
+        return topAdjusted.coerceIn(-128f, 128f)
     }
 
     fun onTouchDown(
@@ -103,7 +114,9 @@ class VirtualPenController(
         currentTiltDegrees = computeEdgeAwareTilt(
             rawTilt = baseTiltForDirection(direction),
             tipX = startPoint.x,
-            padWidthPx = padWidthPx
+            tipY = startPoint.y,
+            padWidthPx = padWidthPx,
+            padHeightPx = padHeightPx
         )
 
         visualState = VirtualPenVisualState(
@@ -165,10 +178,12 @@ class VirtualPenController(
                 baseTilt + speedLean + directionalHint + verticalHint
             },
             tipX = clampedTipX,
-            padWidthPx = padWidthPx
+            tipY = clampedTipY,
+            padWidthPx = padWidthPx,
+            padHeightPx = padHeightPx
         )
         currentTiltDegrees = if (currentTiltDegrees.isFinite()) {
-            (currentTiltDegrees * 0.80f + targetTilt * 0.20f).coerceIn(-52f, 52f)
+            (currentTiltDegrees * 0.80f + targetTilt * 0.20f).coerceIn(-128f, 128f)
         } else {
             targetTilt
         }
