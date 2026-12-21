@@ -195,6 +195,8 @@ fun EditorScreen(
     val coroutineScope = rememberCoroutineScope()
     val notebookScrollState = rememberScrollState()
     val printStatus by printerClient.status.collectAsStateWithLifecycle()
+    // Keep as State holder so .value is read strictly inside the progress bar Canvas draw phase
+    val liftProgressState = viewModel.liftProgress.collectAsStateWithLifecycle()
 
     var showEditTitleDialog by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
@@ -1267,19 +1269,28 @@ fun EditorScreen(
                             direction = state.direction,
                             paperStyle = settings.paperStyle,
                             activeTool = state.activeTool,
-                            liftProgress = state.liftProgress,
+                            liftProgressProvider = { liftProgressState.value },
                             isCountingDown = state.isCountingDown,
                             activeInkColor = state.activeInkColor,
+                            activeThickness = state.activeThickness,
                             virtualPenSettings = settings.virtualPen,
                             onPadSizeChanged = {
                                 padSize = it
                                 viewModel.updatePadHeight(it.height.toFloat())
                             },
-                            onStrokeStart = { pt -> viewModel.onPadStrokeStart(pt) },
-                            onStrokeMove = { pt -> viewModel.onPadStrokeMove(pt) },
-                            onStrokeEnd = { finalized ->
-                                viewModel.onPadStrokeEnd(settings.autoLiftDelaySec, finalized)
+                            onTouchStart = { viewModel.onPadTouchStart() },
+                            onTouchCancel = { viewModel.onPadTouchCancel() },
+                            onStrokeCommit = { pts, colorName, thicknessName ->
+                                viewModel.onPadStrokeCommitted(
+                                    points = pts,
+                                    colorName = colorName,
+                                    thicknessName = thicknessName,
+                                    autoLiftDelaySec = settings.autoLiftDelaySec
+                                )
                             },
+                            onEraseStart = { pt -> viewModel.onPadEraseStart(pt) },
+                            onEraseMove = { pt -> viewModel.onPadEraseMove(pt) },
+                            onEraseEnd = { viewModel.onPadEraseEnd() },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(computedPadHeight)

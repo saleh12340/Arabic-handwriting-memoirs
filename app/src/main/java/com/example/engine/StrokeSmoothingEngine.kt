@@ -165,10 +165,22 @@ class StrokeSmoothingEngine {
             reset()
             return emptyList()
         }
-        val clean = points.filter { it.x.isFinite() && it.y.isFinite() }.toMutableList()
+        val clean = ArrayList<VecPoint>(points.size + 1)
+        for (i in points.indices) {
+            val pt = points[i]
+            if (!pt.x.isFinite() || !pt.y.isFinite()) continue
+            val prev = clean.lastOrNull()
+            if (prev == null || hypot((pt.x - prev.x).toDouble(), (pt.y - prev.y).toDouble()) > 0.25) {
+                clean.add(pt)
+            }
+        }
+        if (clean.isEmpty()) {
+            val firstFinite = points.firstOrNull { it.x.isFinite() && it.y.isFinite() }
+            if (firstFinite != null) clean.add(firstFinite)
+        }
         if (endSample != null && endSample.tipX.isFinite() && endSample.tipY.isFinite()) {
             val last = clean.lastOrNull()
-            if (last == null || hypot((endSample.tipX - last.x).toDouble(), (endSample.tipY - last.y).toDouble()) > 0.75) {
+            if (last == null || hypot((endSample.tipX - last.x).toDouble(), (endSample.tipY - last.y).toDouble()) > 0.6) {
                 clean.add(VecPoint(endSample.tipX, endSample.tipY))
             }
         }
@@ -244,6 +256,37 @@ class StrokeSmoothingEngine {
                 y = p2.y - (p3.y - p1.y) * factor
             )
             return cp1 to cp2
+        }
+
+        /**
+         * Allocation-free Catmull-Rom control point writer for hot drawing loops.
+         * Writes [cp1x, cp1y, cp2x, cp2y] into [out] (must have length >= 4).
+         */
+        fun catmullRomWrite(
+            p0: VecPoint,
+            p1: VecPoint,
+            p2: VecPoint,
+            p3: VecPoint,
+            out: FloatArray,
+            tension: Float = 0.5f
+        ) {
+            val factor = tension / 3f
+            out[0] = p1.x + (p2.x - p0.x) * factor
+            out[1] = p1.y + (p2.y - p0.y) * factor
+            out[2] = p2.x - (p3.x - p1.x) * factor
+            out[3] = p2.y - (p3.y - p1.y) * factor
+        }
+
+        /**
+         * Safe live stroke-width multiplier for devices/styluses reporting meaningful pressure.
+         * Returns 1.0f for standard finger devices reporting 0f, 1f, or invalid values so
+         * chosen pen thickness always stays faithful.
+         */
+        fun pressureWidthMultiplier(rawPressure: Float): Float {
+            if (!rawPressure.isFinite() || rawPressure <= 0.02f || rawPressure >= 0.99f) {
+                return 1f
+            }
+            return (0.72f + rawPressure * 0.56f).coerceIn(0.72f, 1.28f)
         }
     }
 }

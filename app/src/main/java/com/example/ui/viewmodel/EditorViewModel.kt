@@ -21,6 +21,7 @@ import com.example.model.VecPoint
 import com.example.model.VectorStroke
 import com.example.model.WordTokenType
 import com.example.model.WritingDirection
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -85,6 +86,13 @@ class EditorViewModel(
 
     private val _uiState = MutableStateFlow(EditorUiState(notebookId = notebookId))
     val uiState: StateFlow<EditorUiState> = _uiState.asStateFlow()
+
+    /**
+     * Separate high-frequency StateFlow for the auto-lift countdown bar so 16ms progress
+     * ticks invalidate only the 3.dp progress Canvas instead of recomposing EditorScreen.
+     */
+    private val _liftProgress = MutableStateFlow(0f)
+    val liftProgress: StateFlow<Float> = _liftProgress.asStateFlow()
 
     private val _liftEvents = MutableSharedFlow<LiftWordEvent>(extraBufferCapacity = 16)
     val liftEvents: SharedFlow<LiftWordEvent> = _liftEvents.asSharedFlow()
@@ -200,13 +208,14 @@ class EditorViewModel(
     fun selectTool(tool: DrawingTool) {
         if (tool == DrawingTool.ERASER) {
             cancelCountdown()
+            _liftProgress.value = 0f
         }
         _uiState.update {
             it.copy(
                 activeTool = tool,
                 inputMode = InputMode.HANDWRITING,
                 isCountingDown = if (tool == DrawingTool.ERASER) false else it.isCountingDown,
-                liftProgress = if (tool == DrawingTool.ERASER) 0f else it.liftProgress
+                liftProgress = 0f
             )
         }
     }
@@ -215,6 +224,7 @@ class EditorViewModel(
         if (mode == _uiState.value.inputMode) return
         if (mode == InputMode.KEYBOARD) {
             cancelCountdown()
+            _liftProgress.value = 0f
             _uiState.update {
                 it.copy(
                     inputMode = InputMode.KEYBOARD,
@@ -392,6 +402,7 @@ class EditorViewModel(
             return
         }
         cancelCountdown()
+        _liftProgress.value = 0f
         val strokes = _uiState.value.padStrokes
         if (strokes.isEmpty()) return
         val remaining = strokes.dropLast(1)
@@ -695,17 +706,98 @@ class EditorViewModel(
         return NotebookLayoutEngine.pageIndexForLine(newLineCount - 1)
     }
 
+    /**
+     * Fast-path touch lifecycle handlers used by the layered [WritingPadCanvas].
+     * No per-point state emissions occur while the pen is moving on screen.
+     */
+    fun onPadTouchStart() {
+        isTouchingPad = true
+        cancelCountdown()
+        _liftProgress.value = 0f
+        val cur = _uiState.value
+        if (cur.isCountingDown || cur.selectedTokenId != null) {
+            _uiState.update {
+                it.copy(
+                    selectedTokenId = null,
+                    isCountingDown = false,
+                    liftProgress = 0f
+                )
+            }
+        }
+    }
+
+    fun onPadTouchCancel() {
+        isTouchingPad = false
+        _liftProgress.value = 0f
+        if (_uiState.value.isCountingDown) {
+            _uiState.update { it.copy(isCountingDown = false, liftProgress = 0f) }
+        }
+    }
+
+    /**
+     * Commits one completed stroke atomically on pointer-up (eliminating O(N²) allocations
+     * and full-screen Compose recompositions during live writing).
+     * Preserves single-point strokes so tiny Arabic dots (nuqta) are never dropped.
+     */
+    fun onPadStrokeCommitted(
+        points: List<VecPoint>,
+        colorName: String,
+        thicknessName: String,
+        autoLiftDelaySec: Float
+    ) {
+        isTouchingPad = false
+        val clean = points.filter { it.x.isFinite() && it.y.isFinite() }
+        if (clean.isEmpty()) {
+            onPadTouchCancel()
+            return
+        }
+        val committed = VectorStroke(
+            points = clean,
+            colorName = colorName,
+            thicknessName = thicknessName
+        )
+        _uiState.update { state ->
+            state.copy(
+                padStrokes = state.padStrokes + committed,
+                selectedTokenId = null,
+                isCountingDown = false,
+                liftProgress = 0f
+            )
+        }
+        scheduleDraftSave()
+        if (_uiState.value.activeTool == DrawingTool.PEN) {
+            startCountdown(autoLiftDelaySec)
+        }
+    }
+
+    fun onPadEraseStart(point: VecPoint) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
+        isTouchingPad = true
+        cancelCountdown()
+        _liftProgress.value = 0f
+        eraseNearPoint(point)
+    }
+
+    fun onPadEraseMove(point: VecPoint) {
+        if (!point.x.isFinite() || !point.y.isFinite()) return
+        eraseNearPoint(point)
+    }
+
+    fun onPadEraseEnd() {
+        isTouchingPad = false
+        scheduleDraftSave()
+    }
+
     fun onPadStrokeStart(point: VecPoint) {
         if (!point.x.isFinite() || !point.y.isFinite()) return
         if (_uiState.value.activeTool == DrawingTool.ERASER) {
-            isTouchingPad = true
-            cancelCountdown()
-            eraseNearPoint(point)
+            onPadEraseStart(point)
             return
         }
 
         isTouchingPad = true
         cancelCountdown()
+        _liftProgress.value = 0f
         _uiState.update { state ->
             val newStroke = VectorStroke(
                 points = listOf(point),
@@ -736,7 +828,7 @@ class EditorViewModel(
             if (prev != null) {
                 val dx = point.x - prev.x
                 val dy = point.y - prev.y
-                if (dx * dx + dy * dy < 1.5f) return@update state
+                if (dx * dx + dy * dy < 0.25f) return@update state
             }
             val updatedLast = last.copy(points = last.points + point)
             state.copy(padStrokes = strokes.dropLast(1) + updatedLast)
@@ -763,6 +855,7 @@ class EditorViewModel(
     }
 
     private fun eraseNearPoint(point: VecPoint, radiusPx: Float = 26f) {
+        val hadChange = AtomicBoolean(false)
         _uiState.update { state ->
             val remaining = state.padStrokes.filterNot { stroke ->
                 stroke.points.any { pt ->
@@ -770,7 +863,13 @@ class EditorViewModel(
                 }
             }
             if (remaining.size == state.padStrokes.size) state
-            else state.copy(padStrokes = remaining, isCountingDown = false, liftProgress = 0f)
+            else {
+                hadChange.set(true)
+                state.copy(padStrokes = remaining, isCountingDown = false, liftProgress = 0f)
+            }
+        }
+        if (hadChange.get()) {
+            _liftProgress.value = 0f
         }
     }
 
@@ -778,12 +877,14 @@ class EditorViewModel(
         countdownJob?.cancel()
         val totalMs = (delaySec.coerceIn(0.5f, 3.0f) * 1000f).toLong()
         countdownJob = viewModelScope.launch {
+            _liftProgress.value = 0f
             _uiState.update { it.copy(isCountingDown = true, liftProgress = 0f) }
             val start = System.currentTimeMillis()
             while (true) {
                 val elapsed = System.currentTimeMillis() - start
                 val progress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
-                _uiState.update { it.copy(liftProgress = progress) }
+                // Updates ONLY the lightweight progress Canvas flow (zero EditorScreen recomposition!)
+                _liftProgress.value = progress
                 if (elapsed >= totalMs) break
                 delay(16L)
             }
@@ -793,6 +894,7 @@ class EditorViewModel(
             ) {
                 triggerLiftNow()
             } else {
+                _liftProgress.value = 0f
                 _uiState.update { it.copy(isCountingDown = false, liftProgress = 0f) }
             }
         }
@@ -801,10 +903,12 @@ class EditorViewModel(
     private fun cancelCountdown() {
         countdownJob?.cancel()
         countdownJob = null
+        _liftProgress.value = 0f
     }
 
     fun clearPad() {
         cancelCountdown()
+        _liftProgress.value = 0f
         _uiState.update {
             it.copy(
                 padStrokes = emptyList(),
@@ -1102,15 +1206,18 @@ class EditorViewModel(
 
     private fun scheduleDraftSave() {
         draftSaveJob?.cancel()
-        draftSaveJob = viewModelScope.launch {
+        draftSaveJob = viewModelScope.launch(Dispatchers.IO) {
             delay(350L)
             val state = _uiState.value
             if (!state.isLoaded) return@launch
+            val scrollSnapshot = latestScrollY
+            val strokesSnapshot = state.padStrokes
+            val idSnapshot = state.notebookId
             runCatching {
                 notebookRepository.saveDraftAndScroll(
-                    id = state.notebookId,
-                    lastScrollY = latestScrollY,
-                    draftPadStrokes = state.padStrokes
+                    id = idSnapshot,
+                    lastScrollY = scrollSnapshot,
+                    draftPadStrokes = strokesSnapshot
                 )
             }
         }
@@ -1119,16 +1226,26 @@ class EditorViewModel(
     fun persistNow() {
         val state = _uiState.value
         if (!state.isLoaded) return
-        viewModelScope.launch {
+        // Cancel pending debounced draft write so an older job never runs redundantly after a full save
+        draftSaveJob?.cancel()
+        draftSaveJob = null
+        val idSnapshot = state.notebookId
+        val titleSnapshot = state.title
+        val dirSnapshot = state.direction
+        val tokensSnapshot = state.tokens
+        val scrollSnapshot = latestScrollY
+        val notesSnapshot = state.lineNotes
+        val strokesSnapshot = state.padStrokes
+        viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 notebookRepository.updateNotebookContent(
-                    id = state.notebookId,
-                    title = state.title,
-                    direction = state.direction,
-                    tokens = state.tokens,
-                    lastScrollY = latestScrollY,
-                    lineNotes = state.lineNotes,
-                    draftPadStrokes = state.padStrokes
+                    id = idSnapshot,
+                    title = titleSnapshot,
+                    direction = dirSnapshot,
+                    tokens = tokensSnapshot,
+                    lastScrollY = scrollSnapshot,
+                    lineNotes = notesSnapshot,
+                    draftPadStrokes = strokesSnapshot
                 )
             }
         }
