@@ -143,7 +143,9 @@ fun InkLiftAppRoot() {
                         onSelectMonthFilter = ledgerViewModel::setMonthFilter,
                         onClearDailyFilters = ledgerViewModel::clearDailyFilters,
                         onOpenCustomer = { customerId ->
-                            runCatching { navController.navigate(NavRoutes.customerRoute(customerId)) }
+                            ledgerViewModel.openOrCreateCustomerNotebook(customerId, settings.defaultDirection) { noteId ->
+                                runCatching { navController.navigate(NavRoutes.editorRoute(noteId)) }
+                            }
                         },
                         onOpenDailyJournal = { dailyId ->
                             runCatching { navController.navigate(NavRoutes.dailyRoute(dailyId)) }
@@ -163,7 +165,7 @@ fun InkLiftAppRoot() {
                             runCatching { navController.navigate(NavRoutes.ROUTE_SETTINGS) }
                         },
                         onCreateCustomer = { name, phone, onCreated ->
-                            ledgerViewModel.createCustomerSafely(name, phone) { outcome ->
+                            ledgerViewModel.createCustomerSafely(name, phone, settings.defaultDirection) { outcome ->
                                 when (outcome) {
                                     is CustomerCreationOutcome.Created -> onCreated(outcome.customer.id)
                                     is CustomerCreationOutcome.ExistingExact -> onCreated(outcome.customer.id)
@@ -186,7 +188,7 @@ fun InkLiftAppRoot() {
                                     existingCustomerId != null -> existingCustomerId
                                     !newCustomerName.isNullOrBlank() -> {
                                         when (val outcome = runCatching {
-                                            app.ledgerRepository.createCustomerSafely(newCustomerName, null)
+                                            app.ledgerRepository.createCustomerSafely(newCustomerName, null, dir)
                                         }.getOrNull()) {
                                             is CustomerCreationOutcome.Created -> outcome.customer.id
                                             is CustomerCreationOutcome.ExistingExact -> outcome.customer.id
@@ -276,7 +278,9 @@ fun InkLiftAppRoot() {
                             runCatching { navController.navigate(NavRoutes.editorRoute(noteId)) }
                         },
                         onOpenCustomer = { customerId ->
-                            runCatching { navController.navigate(NavRoutes.customerRoute(customerId)) }
+                            ledgerViewModel.openOrCreateCustomerNotebook(customerId, settings.defaultDirection) { noteId ->
+                                runCatching { navController.navigate(NavRoutes.editorRoute(noteId)) }
+                            }
                         },
                         onOpenPrevDay = {
                             dailyVm.openAdjacentDay(-1) { nextDailyId ->
@@ -302,7 +306,7 @@ fun InkLiftAppRoot() {
                                     existingCustomerId != null -> existingCustomerId
                                     !newCustomerName.isNullOrBlank() -> {
                                         when (val outcome = runCatching {
-                                            app.ledgerRepository.createCustomerSafely(newCustomerName, null)
+                                            app.ledgerRepository.createCustomerSafely(newCustomerName, null, dir)
                                         }.getOrNull()) {
                                             is CustomerCreationOutcome.Created -> outcome.customer.id
                                             is CustomerCreationOutcome.ExistingExact -> outcome.customer.id
@@ -352,7 +356,9 @@ fun InkLiftAppRoot() {
                             runCatching { navController.navigate(NavRoutes.editorRoute(noteId)) }
                         },
                         onOpenCustomer = { customerId ->
-                            runCatching { navController.navigate(NavRoutes.customerRoute(customerId)) }
+                            ledgerViewModel.openOrCreateCustomerNotebook(customerId, settings.defaultDirection) { noteId ->
+                                runCatching { navController.navigate(NavRoutes.editorRoute(noteId)) }
+                            }
                         },
                         onOpenDaily = { dailyId ->
                             runCatching { navController.navigate(NavRoutes.dailyRoute(dailyId)) }

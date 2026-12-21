@@ -62,7 +62,8 @@ class LedgerRepository(
      */
     suspend fun createCustomerSafely(
         rawDisplayName: String,
-        rawPhone: String? = null
+        rawPhone: String? = null,
+        defaultDirection: WritingDirection = WritingDirection.RTL
     ): CustomerCreationOutcome? {
         val displayName = CustomerNameNormalizer.cleanDisplayName(rawDisplayName)
         val normalized = CustomerNameNormalizer.normalize(displayName)
@@ -90,6 +91,23 @@ class LedgerRepository(
                     return@withTransaction CustomerCreationOutcome.ExistingExact(raceWinner.toDomain())
                 }
             }
+            // Provision the customer's single dedicated notebook immediately inside the same transaction
+            notebookDao.upsertNotebook(
+                NotebookEntity(
+                    id = UUID.randomUUID().toString(),
+                    title = displayName,
+                    direction = defaultDirection.name,
+                    tokensJson = "[]",
+                    wordCount = 0,
+                    createdAt = now,
+                    updatedAt = now,
+                    lastScrollY = 0,
+                    lineNotesJson = "{}",
+                    draftPadJson = "[]",
+                    customerId = entity.id,
+                    dailyNotebookId = null
+                )
+            )
             CustomerCreationOutcome.Created(entity.toDomain())
         }
     }
@@ -166,43 +184,64 @@ class LedgerRepository(
         }
     }
 
+    private suspend fun resolveOrCreateDailyId(dateKey: String, now: Long): String {
+        val validKey = if (CustomerNameNormalizer.isValidDateKey(dateKey)) {
+            dateKey
+        } else {
+            CustomerNameNormalizer.todayDateKey()
+        }
+        val existingDaily = dailyDao.getDailyNotebookByDateKey(validKey)
+        if (existingDaily != null) {
+            dailyDao.touchDailyNotebook(existingDaily.id, now)
+            return existingDaily.id
+        }
+        val createdDaily = DailyNotebookEntity(
+            id = UUID.randomUUID().toString(),
+            dateKey = validKey,
+            createdAt = now,
+            updatedAt = now
+        )
+        val rowId = dailyDao.insertIgnore(createdDaily)
+        return if (rowId == -1L) {
+            dailyDao.getDailyNotebookByDateKey(validKey)?.id ?: createdDaily.id
+        } else {
+            createdDaily.id
+        }
+    }
+
     /**
-     * Creates ONE single `NotebookEntity` optionally linked to a Customer AND/OR a single DailyJournal.
-     * That exact record (same `id`) appears in both views — zero duplicate notes ever created.
+     * Enforces ONE dedicated notebook per customer without losing legacy data.
+     * Returns the customer's existing notebook (latest updated if duplicates existed in old data),
+     * or atomically creates a single notebook titled after the customer.
      */
-    suspend fun createLinkedNotebook(
-        title: String,
-        direction: WritingDirection,
-        customerId: String? = null,
-        dateKey: String? = null
+    suspend fun getOrCreateCustomerNotebook(
+        customerId: String,
+        direction: WritingDirection = WritingDirection.RTL,
+        dateKey: String? = null,
+        preferredTitle: String? = null
     ): NotebookEntity {
-        val safeTitle = title.trim().ifEmpty { "ملاحظة جديدة" }
         return database.withTransaction {
             val now = System.currentTimeMillis()
-            val resolvedDailyId = dateKey?.let { key ->
-                val validKey = if (CustomerNameNormalizer.isValidDateKey(key)) key else CustomerNameNormalizer.todayDateKey()
-                val existingDaily = dailyDao.getDailyNotebookByDateKey(validKey)
-                if (existingDaily != null) {
-                    dailyDao.touchDailyNotebook(existingDaily.id, now)
-                    existingDaily.id
-                } else {
-                    val createdDaily = DailyNotebookEntity(
-                        id = UUID.randomUUID().toString(),
-                        dateKey = validKey,
-                        createdAt = now,
+            val resolvedDailyId = dateKey?.let { resolveOrCreateDailyId(it, now) }
+            val existing = notebookDao.getLatestNotebookForCustomer(customerId)
+            if (existing != null) {
+                if (existing.dailyNotebookId == null && resolvedDailyId != null) {
+                    notebookDao.setNotebookDaily(existing.id, resolvedDailyId, now)
+                    customerDao.touchCustomer(customerId, now)
+                    return@withTransaction existing.copy(
+                        dailyNotebookId = resolvedDailyId,
                         updatedAt = now
                     )
-                    val rowId = dailyDao.insertIgnore(createdDaily)
-                    if (rowId == -1L) {
-                        dailyDao.getDailyNotebookByDateKey(validKey)?.id ?: createdDaily.id
-                    } else {
-                        createdDaily.id
-                    }
                 }
+                return@withTransaction existing
             }
-            if (customerId != null) {
-                customerDao.touchCustomer(customerId, now)
-            }
+
+            val customer = customerDao.getCustomerById(customerId)
+            val safeTitle = preferredTitle?.trim()?.takeIf { it.isNotEmpty() }
+                ?: customer?.displayName?.takeIf { it.isNotBlank() }
+                ?: "دفتر عميل"
+
+            customerDao.touchCustomer(customerId, now)
             val entity = NotebookEntity(
                 id = UUID.randomUUID().toString(),
                 title = safeTitle,
@@ -215,6 +254,47 @@ class LedgerRepository(
                 lineNotesJson = "{}",
                 draftPadJson = "[]",
                 customerId = customerId,
+                dailyNotebookId = resolvedDailyId
+            )
+            notebookDao.upsertNotebook(entity)
+            entity
+        }
+    }
+
+    /**
+     * When [customerId] is provided, reuses the customer's single dedicated notebook instead of
+     * creating duplicates. General daily notes ([customerId] == null) remain independent.
+     */
+    suspend fun createLinkedNotebook(
+        title: String,
+        direction: WritingDirection,
+        customerId: String? = null,
+        dateKey: String? = null
+    ): NotebookEntity {
+        if (customerId != null) {
+            return getOrCreateCustomerNotebook(
+                customerId = customerId,
+                direction = direction,
+                dateKey = dateKey,
+                preferredTitle = title
+            )
+        }
+        val safeTitle = title.trim().ifEmpty { "ملاحظة جديدة" }
+        return database.withTransaction {
+            val now = System.currentTimeMillis()
+            val resolvedDailyId = dateKey?.let { resolveOrCreateDailyId(it, now) }
+            val entity = NotebookEntity(
+                id = UUID.randomUUID().toString(),
+                title = safeTitle,
+                direction = direction.name,
+                tokensJson = "[]",
+                wordCount = 0,
+                createdAt = now,
+                updatedAt = now,
+                lastScrollY = 0,
+                lineNotesJson = "{}",
+                draftPadJson = "[]",
+                customerId = null,
                 dailyNotebookId = resolvedDailyId
             )
             notebookDao.upsertNotebook(entity)

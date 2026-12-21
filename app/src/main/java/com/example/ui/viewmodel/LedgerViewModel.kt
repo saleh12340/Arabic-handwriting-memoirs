@@ -141,6 +141,7 @@ class LedgerViewModel(
     fun createCustomerSafely(
         rawName: String,
         rawPhone: String?,
+        defaultDirection: WritingDirection = WritingDirection.RTL,
         onResult: (CustomerCreationOutcome?) -> Unit
     ) {
         if (!createGuard.compareAndSet(false, true)) return
@@ -148,9 +149,32 @@ class LedgerViewModel(
         viewModelScope.launch {
             try {
                 val outcome = runCatching {
-                    ledgerRepository.createCustomerSafely(rawName, rawPhone)
+                    ledgerRepository.createCustomerSafely(rawName, rawPhone, defaultDirection)
                 }.getOrNull()
                 onResult(outcome)
+            } finally {
+                isBusy.value = false
+                createGuard.set(false)
+            }
+        }
+    }
+
+    fun openOrCreateCustomerNotebook(
+        customerId: String,
+        direction: WritingDirection = WritingDirection.RTL,
+        onOpened: (String) -> Unit
+    ) {
+        if (!createGuard.compareAndSet(false, true)) return
+        isBusy.value = true
+        viewModelScope.launch {
+            try {
+                val notebook = runCatching {
+                    ledgerRepository.getOrCreateCustomerNotebook(
+                        customerId = customerId,
+                        direction = direction
+                    )
+                }.getOrNull()
+                if (notebook != null) onOpened(notebook.id)
             } finally {
                 isBusy.value = false
                 createGuard.set(false)
@@ -218,11 +242,11 @@ class LedgerViewModel(
             try {
                 val dateKey = if (linkToToday) CustomerNameNormalizer.todayDateKey() else null
                 val note = runCatching {
-                    ledgerRepository.createLinkedNotebook(
-                        title = rawTitle,
-                        direction = direction,
+                    ledgerRepository.getOrCreateCustomerNotebook(
                         customerId = customerId,
-                        dateKey = dateKey
+                        direction = direction,
+                        dateKey = dateKey,
+                        preferredTitle = rawTitle
                     )
                 }.getOrNull()
                 if (note != null) onCreated(note.id)

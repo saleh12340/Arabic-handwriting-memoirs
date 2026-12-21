@@ -112,6 +112,9 @@ interface NotebookDao {
     @Query("SELECT * FROM notebooks WHERE id = :id LIMIT 1")
     suspend fun getNotebookById(id: String): NotebookEntity?
 
+    @Query("SELECT * FROM notebooks WHERE customerId = :customerId ORDER BY updatedAt DESC LIMIT 1")
+    suspend fun getLatestNotebookForCustomer(customerId: String): NotebookEntity?
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertNotebook(notebook: NotebookEntity)
 

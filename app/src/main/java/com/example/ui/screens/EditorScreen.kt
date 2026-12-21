@@ -219,13 +219,13 @@ fun EditorScreen(
     val inlineFocusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
 
-    LaunchedEffect(state.inputMode) {
-        if (state.inputMode == InputMode.KEYBOARD) {
+    LaunchedEffect(state.inputMode, state.isLoaded) {
+        if (state.inputMode == InputMode.KEYBOARD && state.isLoaded) {
             showColorsPanel = false
-            delay(60)
+            delay(120)
             runCatching { inlineFocusRequester.requestFocus() }
             keyboardController?.show()
-        } else {
+        } else if (state.inputMode != InputMode.KEYBOARD) {
             keyboardController?.hide()
         }
     }

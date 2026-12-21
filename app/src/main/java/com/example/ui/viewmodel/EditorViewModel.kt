@@ -58,7 +58,7 @@ data class EditorUiState(
     val lineNotes: Map<Int, String> = emptyMap(),
     val initialScrollY: Int = 0,
     val activeTool: DrawingTool = DrawingTool.PEN,
-    val inputMode: InputMode = InputMode.HANDWRITING,
+    val inputMode: InputMode = InputMode.KEYBOARD,
     val keyboardDraft: String = "",
     val activeInkColor: InkColor = InkColor.BLACK,
     val activeThickness: StrokeThickness = StrokeThickness.MEDIUM,

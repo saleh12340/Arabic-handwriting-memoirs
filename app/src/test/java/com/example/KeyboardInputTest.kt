@@ -18,9 +18,9 @@ import org.junit.Test
 class KeyboardInputTest {
 
     @Test
-    fun handwritingRemainsDefaultInputMode() {
+    fun keyboardIsDefaultInputMode() {
         val initialState = EditorUiState()
-        assertEquals(InputMode.HANDWRITING, initialState.inputMode)
+        assertEquals(InputMode.KEYBOARD, initialState.inputMode)
         assertEquals("", initialState.keyboardDraft)
     }
 
