@@ -1,9 +1,16 @@
 package com.example.data
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
-@Entity(tableName = "notebooks")
+@Entity(
+    tableName = "notebooks",
+    indices = [
+        Index(value = ["customerId"]),
+        Index(value = ["dailyNotebookId"])
+    ]
+)
 data class NotebookEntity(
     @PrimaryKey val id: String,
     val title: String,
@@ -14,5 +21,7 @@ data class NotebookEntity(
     val updatedAt: Long,
     val lastScrollY: Int = 0,
     val lineNotesJson: String = "{}",
-    val draftPadJson: String = "[]"
+    val draftPadJson: String = "[]",
+    val customerId: String? = null,
+    val dailyNotebookId: String? = null
 )

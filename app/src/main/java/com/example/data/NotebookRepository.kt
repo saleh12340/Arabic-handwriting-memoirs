@@ -100,7 +100,9 @@ class NotebookRepository(private val dao: NotebookDao) {
             updatedAt = updatedAt,
             lastScrollY = lastScrollY,
             lineNotes = VectorSerializer.deserializeLineNotes(lineNotesJson),
-            draftPadStrokes = VectorSerializer.deserializeStrokes(draftPadJson)
+            draftPadStrokes = VectorSerializer.deserializeStrokes(draftPadJson),
+            customerId = customerId,
+            dailyNotebookId = dailyNotebookId
         )
     }
 
@@ -115,7 +117,9 @@ class NotebookRepository(private val dao: NotebookDao) {
             updatedAt = updatedAt,
             lastScrollY = lastScrollY,
             lineNotesJson = VectorSerializer.serializeLineNotes(lineNotes),
-            draftPadJson = VectorSerializer.serializeStrokes(draftPadStrokes)
+            draftPadJson = VectorSerializer.serializeStrokes(draftPadStrokes),
+            customerId = customerId,
+            dailyNotebookId = dailyNotebookId
         )
     }
 }

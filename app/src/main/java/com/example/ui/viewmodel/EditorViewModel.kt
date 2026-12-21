@@ -4,6 +4,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
+import com.example.data.LedgerRepository
 import com.example.data.NotebookRepository
 import com.example.engine.LineTapTarget
 import com.example.engine.NotebookLayoutEngine
@@ -69,12 +70,17 @@ data class EditorUiState(
     val isCountingDown: Boolean = false,
     val canUndo: Boolean = false,
     val canRedo: Boolean = false,
-    val isLoaded: Boolean = false
+    val isLoaded: Boolean = false,
+    val customerId: String? = null,
+    val customerName: String? = null,
+    val dailyNotebookId: String? = null,
+    val dailyDateKey: String? = null
 )
 
 class EditorViewModel(
     private val notebookId: String,
-    private val notebookRepository: NotebookRepository
+    private val notebookRepository: NotebookRepository,
+    private val ledgerRepository: LedgerRepository? = null
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(EditorUiState(notebookId = notebookId))
@@ -100,6 +106,12 @@ class EditorViewModel(
             if (loaded != null) {
                 createdAt = loaded.createdAt
                 latestScrollY = loaded.lastScrollY
+                val resolvedCustomerName = loaded.customerId?.let { cid ->
+                    runCatching { ledgerRepository?.getCustomerById(cid)?.displayName }.getOrNull()
+                }
+                val resolvedDateKey = loaded.dailyNotebookId?.let { did ->
+                    runCatching { ledgerRepository?.getDailyNotebookById(did)?.dateKey }.getOrNull()
+                }
                 _uiState.update {
                     it.copy(
                         title = loaded.title,
@@ -108,12 +120,31 @@ class EditorViewModel(
                         padStrokes = loaded.draftPadStrokes,
                         lineNotes = loaded.lineNotes,
                         initialScrollY = loaded.lastScrollY,
-                        isLoaded = true
+                        isLoaded = true,
+                        customerId = loaded.customerId,
+                        customerName = resolvedCustomerName,
+                        dailyNotebookId = loaded.dailyNotebookId,
+                        dailyDateKey = resolvedDateKey
                     )
                 }
             } else {
                 _uiState.update { it.copy(isLoaded = true) }
             }
+        }
+    }
+
+    fun linkToCustomer(customerId: String?, customerName: String?) {
+        val repo = ledgerRepository ?: return
+        viewModelScope.launch {
+            runCatching { repo.linkNotebookToCustomer(notebookId, customerId) }
+                .onSuccess {
+                    _uiState.update {
+                        it.copy(
+                            customerId = customerId,
+                            customerName = if (customerId != null) customerName else null
+                        )
+                    }
+                }
         }
     }
 
@@ -143,7 +174,9 @@ class EditorViewModel(
             updatedAt = System.currentTimeMillis(),
             lastScrollY = latestScrollY,
             lineNotes = state.lineNotes,
-            draftPadStrokes = state.padStrokes
+            draftPadStrokes = state.padStrokes,
+            customerId = state.customerId,
+            dailyNotebookId = state.dailyNotebookId
         )
     }
 
@@ -1113,11 +1146,12 @@ class EditorViewModel(
 
     class Factory(
         private val notebookId: String,
-        private val notebookRepository: NotebookRepository
+        private val notebookRepository: NotebookRepository,
+        private val ledgerRepository: LedgerRepository? = null
     ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return EditorViewModel(notebookId, notebookRepository) as T
+            return EditorViewModel(notebookId, notebookRepository, ledgerRepository) as T
         }
     }
 }

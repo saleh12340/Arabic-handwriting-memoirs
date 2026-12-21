@@ -129,7 +129,9 @@ data class Notebook(
     val updatedAt: Long,
     val lastScrollY: Int = 0,
     val lineNotes: Map<Int, String> = emptyMap(),
-    val draftPadStrokes: List<VectorStroke> = emptyList()
+    val draftPadStrokes: List<VectorStroke> = emptyList(),
+    val customerId: String? = null,
+    val dailyNotebookId: String? = null
 )
 
 enum class PaperRuleColor(

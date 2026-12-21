@@ -68,6 +68,9 @@ import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.Print
 import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.SpaceBar
+import androidx.compose.material.icons.rounded.CalendarToday
+import androidx.compose.material.icons.rounded.Link
+import androidx.compose.material.icons.rounded.Person
 import androidx.compose.material.icons.rounded.Stop
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.AlertDialog
@@ -147,8 +150,10 @@ import com.example.model.PaperStyle
 import com.example.model.StrokeThickness
 import com.example.model.ThermalPrinterSettings
 import com.example.model.WordSizePreset
+import com.example.model.CustomerWithStats
 import com.example.model.WritingDirection
 import com.example.ui.components.NotebookPaperCanvas
+import com.example.ui.components.PickCustomerDialog
 import com.example.ui.components.WritingPadCanvas
 import com.example.ui.theme.ArabicStrings
 import com.example.ui.theme.LocalAppStrings
@@ -176,6 +181,9 @@ fun EditorScreen(
     thermalSettings: ThermalPrinterSettings,
     printerClient: ThermalPrinterClient,
     viewModel: EditorViewModel,
+    customersForLinking: List<CustomerWithStats> = emptyList(),
+    onOpenCustomer: (String) -> Unit = {},
+    onOpenDailyJournal: (String) -> Unit = {},
     onOpenThermalPrint: (Set<Int>) -> Unit,
     onOpenSettings: () -> Unit = {},
     onRecordSuccessfulPrint: (String) -> Unit,
@@ -194,6 +202,7 @@ fun EditorScreen(
     var showClearPadDialog by remember { mutableStateOf(false) }
     var showColorsPanel by remember { mutableStateOf(false) }
     var showResizePageDialog by remember { mutableStateOf(false) }
+    var showLinkCustomerDialog by remember { mutableStateOf(false) }
     var lineNoteTargetIndex by remember { mutableStateOf<Int?>(null) }
     var latestLayout by remember { mutableStateOf<NotebookLayoutResult?>(null) }
     var restoredScroll by remember { mutableStateOf(false) }
@@ -601,6 +610,47 @@ fun EditorScreen(
                                     onOpenSettings()
                                 }
                             )
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = state.customerName?.let { "${strings.linkToCustomerAction}: $it" }
+                                            ?: strings.linkToCustomerAction
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Rounded.Link, null) },
+                                onClick = {
+                                    showOverflowMenu = false
+                                    showLinkCustomerDialog = true
+                                }
+                            )
+                            if (state.customerId != null) {
+                                DropdownMenuItem(
+                                    text = { Text(state.customerName ?: strings.openCustomerLedger) },
+                                    leadingIcon = { Icon(Icons.Rounded.Person, null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        viewModel.persistNow()
+                                        onOpenCustomer(state.customerId)
+                                    }
+                                )
+                            }
+                            if (state.dailyNotebookId != null && state.dailyDateKey != null) {
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            strings.linkedToDailyBadge(
+                                                com.example.engine.CustomerNameNormalizer.formatDisplayDate(state.dailyDateKey)
+                                            )
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Rounded.CalendarToday, null) },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        viewModel.persistNow()
+                                        onOpenDailyJournal(state.dailyNotebookId)
+                                    }
+                                )
+                            }
                             DropdownMenuItem(
                                 text = { Text(strings.editorSelectLinesMode) },
                                 leadingIcon = { Icon(Icons.Rounded.Checklist, null) },
@@ -1390,6 +1440,18 @@ fun EditorScreen(
                 TextButton(onClick = { showClearPadDialog = false }) {
                     Text(strings.cancel)
                 }
+            }
+        )
+    }
+
+    if (showLinkCustomerDialog) {
+        PickCustomerDialog(
+            customers = customersForLinking,
+            currentCustomerId = state.customerId,
+            onDismiss = { showLinkCustomerDialog = false },
+            onSelectCustomer = { customerId, customerName ->
+                showLinkCustomerDialog = false
+                viewModel.linkToCustomer(customerId, customerName)
             }
         )
     }
